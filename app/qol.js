@@ -46,9 +46,9 @@ export function initQol(api) {
   if ('requestIdleCallback' in window) requestIdleCallback(() => loadPanelLists(), { timeout: 8000 }); else setTimeout(loadPanelLists, 4000);
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const MOD = mac ? '⌘' : 'Ctrl';
-  // In the desktop app Ctrl+K belongs to the View menu (Size reference) until the menu hands it over,
-  // so there the palette opens with Ctrl+Shift+P (or from the menu, which sends 'palette').
-  const PALETTE_KEYS = desktop ? [MOD, 'Shift', 'P'] : [MOD, 'K'];
+  // Ctrl+K opens the palette everywhere: in the browser the page catches it (below), in the desktop app
+  // the View menu's Search Everything does and sends 'palette'. Ctrl+Shift+P works in both as well.
+  const PALETTE_KEYS = [MOD, 'K'];
   const keyText = (keys) => keys.join(mac ? '' : '+');
   document.documentElement.classList.add(UI === 'v2' ? 'ui-v2' : 'ui-classic');
 
@@ -68,7 +68,7 @@ export function initQol(api) {
   // ---------------------------------------------------------------- toggles on the dock
   const TOGGLES = [
     ['dims', '#t-dims', 'Dimensions', 'Sizes on the model, in mm. Click one to type an exact value.', () => state.dims, `${MOD}+D`],
-    ['ref', '#t-ref', 'Size reference', 'A hand, a mug or a phone beside the piece, for scale', () => state.ref, desktop ? `${MOD}+K` : null],
+    ['ref', '#t-ref', 'Size reference', 'A hand, a mug or a phone beside the piece, for scale', () => state.ref, desktop ? `${MOD}+Shift+R` : null],
     ['xray', '#t-xray', 'See-through', 'See through the walls', () => state.xray],
     ['cut', '#t-cut', 'Cutaway', 'Cut the piece in half to see its walls', () => state.cut],
     ['spin', '#t-spin', 'Turntable', 'Turn the piece slowly', () => state.spin],
@@ -239,7 +239,7 @@ export function initQol(api) {
     ]],
     ['View', [
       ['Dimensions', K(MOD, 'D')],
-      ...(desktop ? [['Size reference', K(MOD, 'K')], ['Studio view, print check', K('F1'), K('F2')], ['Panels', K(MOD, 'P')]] : []),
+      ...(desktop ? [['Size reference', K(MOD, 'Shift', 'R')], ['Studio view, print check', K('F1'), K('F2')], ['Panels', K(MOD, 'P')]] : []),
       ['Turn the piece', K('Drag')],
       ['Zoom', K('Scroll')],
       ['Move the view', K('Right-drag')],
@@ -332,7 +332,7 @@ export function initQol(api) {
     if (e.defaultPrevented || e.isComposing) return;
     const panels = pnl();
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    // the palette: Ctrl+K in the browser, Ctrl+Shift+P everywhere
+    // the palette: Ctrl+K in the browser (the desktop menu delivers its own), Ctrl+Shift+P everywhere
     if (ctl(e) && ((k === 'k' && !e.shiftKey && !desktop) || (k === 'p' && e.shiftKey))) { e.preventDefault(); sheet.close(); palette.toggle(); return; }
     if (palette.isOpen || sheet.isOpen) return;
     const typing = isTyping(e.target);
@@ -380,8 +380,8 @@ export function initQol(api) {
   STEP_IDS.forEach((t, i) => { const b = $(`#tab-${t}`); if (b) b.title = `${b.title || STEP_TEXT[t][0]} (${i + 1})`; });
   document.querySelectorAll('[id^="pn-tab-"]').forEach((b, i) => { b.title = `${b.title} (${i + 1})`; });
   if (!desktop) {
-    // in a browser Ctrl+R reloads the page and Ctrl+K is the search above, so those hints go
-    for (const sel of ['#shuffle', '#t-ref']) { const b = $(sel); if (b?.title) b.title = b.title.replace(/\s*\((Ctrl|⌘)\+[RK]\)/, ''); }
+    // in a browser Ctrl+R and Ctrl+Shift+R reload the page, so those hints go
+    for (const sel of ['#shuffle', '#t-ref']) { const b = $(sel); if (b?.title) b.title = b.title.replace(/\s*\((Ctrl|⌘)\+(Shift\+)?R\)/, ''); }
   }
   // the hint under the piece says where the rest is
   const hint = $('#hint');

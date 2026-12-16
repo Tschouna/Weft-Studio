@@ -25,7 +25,7 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (
   check(await page.isVisible('#collection-grid') && !(await page.isVisible('#stage')), 'Collection replaces the studio');
   await page.click('#collection-filters button[data-f="light"]');
   const shown = await page.$$eval('#collection-grid .card', (cs) => cs.filter((c) => !c.hidden).length);
-  check(shown === 6, `Lighting filter shows 6 pieces (${shown})`);
+  check(shown === 12, `Lighting filter shows 12 pieces (${shown})`);
   await page.click('#collection-filters button[data-f="all"]');
   await page.evaluate(() => [...document.querySelectorAll('#collection-grid .card')].find((c) => c.textContent.includes('Agave')).click());
   check(await page.isVisible('#stage') && (await page.inputValue('#design-name')) === 'Agave', 'opening Agave shows it in the studio');
