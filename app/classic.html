@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- desktop:begin -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://wms.geo.admin.ch; font-src 'self'; worker-src 'self' blob:; connect-src 'self' data: blob: https://data.geo.admin.ch https://api3.geo.admin.ch https://edwoyurpgqqqxdamlujg.supabase.co">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://wms.geo.admin.ch; font-src 'self'; worker-src 'self' blob:; connect-src 'self' data: blob: https://api3.geo.admin.ch https://data.geo.admin.ch https://wms.geo.admin.ch https://edwoyurpgqqqxdamlujg.supabase.co; object-src 'none'; base-uri 'self'">
 <!-- desktop:end -->
 <title>Weft Studio</title>
 <meta name="weft-ui" content="classic">
@@ -161,6 +161,8 @@ h1, h2, h3 { font-family: var(--f-display); font-weight: 600; letter-spacing: -0
 .parts td:nth-child(2) { color: var(--muted); }
 .busy { top: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; font: 12px var(--f-mono); color: var(--muted); background: color-mix(in srgb, var(--raised) 90%, transparent); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; opacity: 0; transition: opacity 0.2s; }
 .busy.show { opacity: 1; }
+/* (a hidden spinner stands still: a running animation keeps the compositor drawing 60 frames a second) */
+.busy:not(.show) i { animation-play-state: paused; }
 .busy i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .legend { right: 18px; bottom: 64px; display: none; gap: 12px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--raised) 90%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
@@ -361,7 +363,12 @@ html.desktop ::-webkit-scrollbar-track { background: transparent; }
   "fflate": "./vendor/fflate/browser.js"
 } }
 </script>
+<link rel="modulepreload" href="./vendor/three/three.module.js">
 <!-- importmap:end -->
+<!-- the studio's own modules start loading with the page rather than one after another (after the import map) -->
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="engine.js">
+<link rel="modulepreload" href="presets.js">
 </head>
 <body>
 <header class="top">

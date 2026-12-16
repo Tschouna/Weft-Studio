@@ -2,8 +2,12 @@
 // the keys that work in the desktop app and the browser alike, and opening a design by dropping or
 // pasting it. app.js hands over what it needs; nothing here builds geometry.
 import { createPalette } from './palette.js';
-import { PANEL_PRESETS } from './panels.js';
-import { PANEL_PATTERNS, PANEL_PATTERN_ORDER, MOSS_ORDER, PANEL_SHAPES, normalizePanel } from './panel.js';
+// (Panels' starting panels and patterns load after the first design is up, so the studio starts sooner;
+// the palette lists them from then on)
+let PL = null;
+const loadPanelLists = () => (PL ? Promise.resolve(PL) : Promise.all([import('./panels.js'), import('./panel.js')])
+  .then(([a, b]) => (PL = { PANEL_PRESETS: a.PANEL_PRESETS, PANEL_PATTERNS: b.PANEL_PATTERNS, PANEL_PATTERN_ORDER: b.PANEL_PATTERN_ORDER, MOSS_ORDER: b.MOSS_ORDER, PANEL_SHAPES: b.PANEL_SHAPES, normalizePanel: b.normalizePanel }))
+  .catch(() => null));
 
 const SVG = (inner, box = 20) => `<svg viewBox="0 0 ${box} ${box}" fill="none" stroke="currentColor" stroke-width="${box === 40 ? 2.2 : 1.6}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 const I = {
@@ -34,7 +38,12 @@ const STEP_TEXT = {
 };
 
 export function initQol(api) {
-  const { h, $, store, toast, UI, desktop, isTyping, fold, OBJECTS, PATTERNS, SILHOUETTES, COLLECTION, ICONS, STEP_IDS, state, history, panels, act } = api;
+  const { h, $, store, toast, UI, desktop, isTyping, fold, OBJECTS, PATTERNS, SILHOUETTES, COLLECTION, ICONS, STEP_IDS, state, history, act } = api;
+  // Panels is set up the first time it is opened: until then this is null
+  const pnl = () => api.panels;
+  // run something on Panels, setting it up first if need be
+  const onPanels = (fn) => { act.showView('panels'); (act.withPanels ? act.withPanels(fn) : pnl() && fn(pnl())); };
+  if ('requestIdleCallback' in window) requestIdleCallback(() => loadPanelLists(), { timeout: 8000 }); else setTimeout(loadPanelLists, 4000);
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const MOD = mac ? '⌘' : 'Ctrl';
   // In the desktop app Ctrl+K belongs to the View menu (Size reference) until the menu hands it over,
@@ -53,7 +62,7 @@ export function initQol(api) {
     }
     return 'studio';
   }
-  const inPanels = () => front() === 'panels' && !!panels;
+  const inPanels = () => front() === 'panels' && !!pnl();
   const studioStep = (t) => { if (UI === 'v2' && front() !== 'studio') act.showView('studio'); $(`#tab-${t}`)?.click(); };
 
   // ---------------------------------------------------------------- toggles on the dock
@@ -82,6 +91,7 @@ export function initQol(api) {
   };
   const designDetail = (d) => `${OBJECTS[d.object]?.label || 'Design'} · ${patternText(d)} · Ø ${Math.round(d.form.diameter)} × ${Math.round(d.form.height)} mm`;
   const panelDetail = (src) => {
+    const { normalizePanel, PANEL_PATTERNS, PANEL_SHAPES } = PL;
     const Pn = normalizePanel(src), pat = PANEL_PATTERNS[Pn.pattern];
     const size = Pn.width >= 2500 || Pn.height >= 2500 ? `${+(Pn.width / 1000).toFixed(2)} × ${+(Pn.height / 1000).toFixed(2)} m` : `${Math.round(Pn.width)} × ${Math.round(Pn.height)} mm`;
     return `${Pn.mode === 'moss' ? 'Moss tray' : `${PANEL_SHAPES[Pn.shape]} panel`} · ${pat?.label || ''} · ${size}`;
@@ -128,6 +138,7 @@ export function initQol(api) {
     }
 
     // panel actions
+    const panels = pnl();
     if (panels) {
       const A = (o) => out.panelActs.push({ group: 'Panel actions', icon: I.panel, ...o });
       const pn = panels.panel;
@@ -146,7 +157,7 @@ export function initQol(api) {
     // places
     const G = (id, label, detail) => out.go.push({ id: `go:${id}`, group: 'Go to', icon: I.go, label, detail, run: () => act.showView(id) });
     G('studio', 'Studio', 'Planters, vases, bowls, lamps and more');
-    if (panels) G('panels', 'Panels', 'Wall panels and moss trays, sliced into tiles');
+    G('panels', 'Panels', 'Wall panels and moss trays, sliced into tiles');
     G('collection', 'Collection', `${COLLECTION.length} starting points, your designs and the ones you opened lately`);
     G('guide', 'Print guide', 'Slicer settings that suit each kind of piece');
     STEP_IDS.forEach((t, i) => out.steps.push({ id: `step:${t}`, group: 'Studio steps', icon: I.step, label: STEP_TEXT[t][0], detail: STEP_TEXT[t][1], kbd: P ? null : `${i + 1}`, keywords: 'step tab studio', run: () => act.setTab(t) }));
@@ -176,14 +187,15 @@ export function initQol(api) {
     for (const r of api.recentDesigns().filter((x) => JSON.stringify(x.design) !== cur).slice(0, 8)) {
       out.recent.push({ id: `recent:${r.design.name}`, group: 'Recently opened', icon: I.recent, label: r.design.name, detail: designDetail(r.design), keywords: 'recent last before history', run: () => act.openDesign(r.design) });
     }
-    if (panels) {
-      for (const pr of PANEL_PRESETS) out.presets.push({ id: `preset:${pr.name}`, group: 'Starting panels', icon: I.panel, label: pr.name, detail: panelDetail(pr), keywords: 'panel wall starting preset', hideEmpty: true, run: () => { act.showView('panels'); panels.open(pr); } });
-      const ps = panels.saved();
-      ps.forEach((s, i) => out.psaved.push({ id: `psaved:${s.name}:${i}`, group: 'My panels', icon: I.saved, label: s.name, detail: panelDetail(s), keywords: 'saved panel mine', hideEmpty: ps.length > 6, run: () => { act.showView('panels'); panels.open(s); } }));
-      const cur = panels.panel;
+    if (PL) {
+      const { PANEL_PRESETS, PANEL_PATTERNS, PANEL_PATTERN_ORDER, MOSS_ORDER } = PL;
+      for (const pr of PANEL_PRESETS) out.presets.push({ id: `preset:${pr.name}`, group: 'Starting panels', icon: I.panel, label: pr.name, detail: panelDetail(pr), keywords: 'panel wall starting preset', hideEmpty: true, run: () => onPanels((p) => p.open(pr)) });
+      const ps = store.get('weft.panels.saved', []);
+      ps.forEach((s, i) => out.psaved.push({ id: `psaved:${s.name}:${i}`, group: 'My panels', icon: I.saved, label: s.name, detail: panelDetail(s), keywords: 'saved panel mine', hideEmpty: ps.length > 6, run: () => onPanels((p) => p.open(s)) }));
+      const cur = panels?.panel;
       for (const k of [...PANEL_PATTERN_ORDER, ...MOSS_ORDER]) {
         const p = PANEL_PATTERNS[k];
-        out.ppats.push({ id: `ppat:${k}`, group: p.mossy ? 'Moss tray landscapes' : 'Panel patterns', icon: I.pattern, label: p.label, detail: cur?.pattern === k ? `On the panel now${p.note ? ` · ${p.note}` : ''}` : p.note || (p.mossy ? 'A landscape for a moss tray' : 'A pattern for a wall panel'), keywords: `panel pattern ${p.mossy ? 'moss tray' : ''} ${k}`, hideEmpty: true, run: () => { act.showView('panels'); panels.usePattern(k); } });
+        out.ppats.push({ id: `ppat:${k}`, group: p.mossy ? 'Moss tray landscapes' : 'Panel patterns', icon: I.pattern, label: p.label, detail: cur?.pattern === k ? `On the panel now${p.note ? ` · ${p.note}` : ''}` : p.note || (p.mossy ? 'A landscape for a moss tray' : 'A pattern for a wall panel'), keywords: `panel pattern ${p.mossy ? 'moss tray' : ''} ${k}`, hideEmpty: true, run: () => onPanels((pn) => pn.usePattern(k)) });
       }
     }
     // the part of the app in front comes first
@@ -318,6 +330,7 @@ export function initQol(api) {
   const ctl = (e) => (mac ? e.metaKey : e.ctrlKey) && !e.altKey;
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.isComposing) return;
+    const panels = pnl();
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     // the palette: Ctrl+K in the browser, Ctrl+Shift+P everywhere
     if (ctl(e) && ((k === 'k' && !e.shiftKey && !desktop) || (k === 'p' && e.shiftKey))) { e.preventDefault(); sheet.close(); palette.toggle(); return; }

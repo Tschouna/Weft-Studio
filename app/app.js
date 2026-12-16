@@ -4,7 +4,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { generate, swatch, makeProfile, easeProfile, shapeProfile, makeSection, glowTest, GLOW_STEPS, evenStyle, ENGINE_VERSION } from './engine.js';
 import { BASE, OBJECTS, SILHOUETTES, COLLECTION, clone } from './presets.js';
-import { initPanels } from './panels.js';
 import { initQol } from './qol.js';
 import { shareDesign, openShare, formatCode, parseCode, ShareError } from './share.js';
 
@@ -318,6 +317,28 @@ const history = { stack: [JSON.stringify(state.design)], at: 0 };
 let panels = null;
 // the command palette, the shortcut list and the keys that work anywhere (qol.js)
 let qol = null;
+// Panels (and its geometry, terrain and swisstopo code) loads the first time it is opened, not at start-up.
+// Until then `panels` is null: every use of it checks.
+let panelsLoading = null;
+function ensurePanels() {
+  if (panels) return Promise.resolve(panels);
+  panelsLoading ??= import('./panels.js').then(({ initPanels }) => {
+    panels = initPanels({
+      THREE, OrbitControls, RoomEnvironment, zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough, h, store, toast, saveFile, stl, sliderCtl, chipsCtl, switchCtl, group, groupAct,
+      FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo, clearStarts, shareBox,
+      getPrinter: () => state.printer,
+      setPrinter: (v) => { state.printer = v; store.set('weft.printer', v); if (state.tab === 'export') renderExport(); },
+    });
+    syncUndo();
+    return panels;
+  }).catch((e) => {
+    console.error(e);
+    panelsLoading = null;
+    toast('Panels could not be loaded. Try again.');
+    return null;
+  });
+  return panelsLoading;
+}
 const panelsFocused = () => !!panels && (UI === 'v2' ? document.body.dataset.view === 'panels' : panels.active);
 function commitHistory() {
   const snap = JSON.stringify(state.design);
@@ -328,6 +349,7 @@ function commitHistory() {
   history.at = history.stack.length - 1;
   syncUndo();
   keepSession();
+  syncEdited();
 }
 function syncUndo() {
   if (panelsFocused()) { $('#undo').disabled = !panels.canUndo(); $('#redo').disabled = !panels.canRedo(); return; }
@@ -341,10 +363,24 @@ function travel(dir) {
   history.at = at;
   state.design = JSON.parse(history.stack[at]);
   syncUndo();
+  syncEdited();
   renderAll();
   rebuild(true);
   keepSession();
 }
+
+// ============================================================ unsaved changes
+// The design counts as edited once it differs from the one last opened or saved (to a file or to My
+// designs). The desktop app shows it in the window title and asks before closing; nothing else uses it.
+// (Panels keep themselves between runs, so they never count as unsaved.)
+let savedSnap = history.stack[history.at], editedNow = false;
+function syncEdited() {
+  const on = history.stack[history.at] !== savedSnap;
+  if (on === editedNow) return;
+  editedNow = on;
+  desktop?.setEdited?.(on);
+}
+function markSaved(snap = JSON.stringify(state.design)) { savedSnap = snap; syncEdited(); }
 
 // ============================================================ multicolour
 // Colour bands split the piece at layer heights: every layer is one colour, so there is almost no purge.
@@ -461,6 +497,7 @@ function makeStage(r) {
   return { scene, camera, hemi, key, ground, shadowMat, floorMat, spin, content: null, extras: [] };
 }
 const stage = makeStage(renderer);
+if (/[?&]debug/.test(location.search)) window.__weft = { renderer, stage, state };
 const controls = new OrbitControls(stage.camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
@@ -469,11 +506,13 @@ controls.maxDistance = 30;
 controls.maxPolarAngle = Math.PI * 0.495;
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
 // The view draws only when something changed. Its shadows are drawn again only when something other than
-// the camera changed: orbiting the view reuses them.
-let needsRender = true, needsShadow = true;
-const invalidate = () => { needsRender = true; needsShadow = true; };
+// the camera changed: orbiting the view reuses them. When nothing moves the loop stops altogether, and
+// anything that changes the scene wakes it again through invalidate().
+let needsRender = true, needsShadow = true, frameId = 0;
+const wake = () => { if (!frameId) frameId = requestAnimationFrame(loop); };
+const invalidate = () => { needsRender = true; needsShadow = true; wake(); };
 renderer.shadowMap.autoUpdate = false;
-controls.addEventListener('change', () => { needsRender = true; });
+controls.addEventListener('change', () => { needsRender = true; wake(); });
 controls.addEventListener('start', () => { $('#hint').style.opacity = 0; if (state.spin) setSpin(false); });
 
 function resize() {
@@ -486,11 +525,30 @@ function resize() {
 }
 new ResizeObserver(resize).observe(canvas.parentElement);
 
+// The view sleeps while it is out of sight: behind another page in 2.0, scrolled away in the classic
+// layout, or in a hidden or minimised window. Coming back into sight draws it again.
+let stageOnScreen = true;
+if (UI !== 'v2' && typeof IntersectionObserver === 'function') {
+  new IntersectionObserver((ents) => { stageOnScreen = ents[ents.length - 1].isIntersecting; if (stageOnScreen) invalidate(); }).observe(canvas);
+}
+const stageVisible = () => !document.hidden && stageOnScreen && (UI !== 'v2' || document.body.dataset.view === 'studio');
+document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidate(); });
+
+// Pieces taken off the stage are freed only after the next frame is drawn: the piece that replaces them
+// takes over their shader programs first, so a new build never waits for its shaders to compile again.
+const retired = [];
+function retire(root) {
+  if (root.userData.drawn) retired.push(root); else disposeGroup(root);
+}
+
 // The turntable turns at 30 frames a second, and its shadows follow it every degree or so: a slow turn
 // looks the same, at a fraction of the work.
 let lastSpin = performance.now(), spinShadow = 0;
 function loop(now) {
-  if (state.spin && state.view === 'studio') {
+  frameId = 0;
+  if (!stageVisible()) { lastSpin = now; return; }
+  const spinning = state.spin && state.view === 'studio';
+  if (spinning) {
     if (now - lastSpin >= 31) {
       const da = Math.min(0.05, (now - lastSpin) / 1000) * 0.22;
       lastSpin = now;
@@ -499,16 +557,20 @@ function loop(now) {
       if (spinShadow > 0.016) { spinShadow = 0; needsShadow = true; }
     }
   } else lastSpin = now;
-  if (controls.update()) needsRender = true;
+  // (the camera glides to a stop after a drag: keep drawing while it moves)
+  const gliding = controls.update();
+  if (gliding) needsRender = true;
   if (needsRender) {
     updateHandles(); updateDims();
     renderer.shadowMap.needsUpdate = needsShadow;
     renderer.render(stage.scene, stage.camera);
     needsRender = needsShadow = false;
+    if (stage.content) stage.content.userData.drawn = true;
+    if (retired.length) { for (const g of retired) disposeGroup(g); retired.length = 0; }
   }
-  requestAnimationFrame(loop);
+  if (spinning || gliding) wake();
 }
-requestAnimationFrame(loop);
+wake();
 
 // ---------- display groups
 function geometryFor(p) {
@@ -516,7 +578,9 @@ function geometryFor(p) {
   g.setAttribute('position', new THREE.BufferAttribute(p.position, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(p.normal, 3));
   g.setIndex(new THREE.BufferAttribute(p.index, 1));
-  g.computeBoundingSphere();
+  // one pass over the points: the box (framing uses it) and a sphere round the box (for culling)
+  g.computeBoundingBox();
+  g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   return g;
 }
 function partColor(d, idx) { return [d.finish.color, d.finish.color2, d.finish.color3][idx] || d.finish.color; }
@@ -594,6 +658,8 @@ function hazardOverlay(geo, p, opts) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(Q, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
+  // (the stripes lie on the piece: its bounds are theirs, a hair larger, rather than another pass over the points)
+  if (geo.boundingSphere) g.boundingSphere = geo.boundingSphere.clone().set(geo.boundingSphere.center, geo.boundingSphere.radius + 0.1);
   const m = hazardMaterial(opts);
   if (N) { m.polygonOffsetFactor = 0; m.polygonOffsetUnits = -1; }
   const mesh = new THREE.Mesh(g, m);
@@ -925,7 +991,7 @@ function showResult(res) {
   const d = state.design;
   const glow = state.light.on && hasLight(d.object) && state.view === 'studio';
   const { root } = buildDisplay(res, d, { mode: state.view, explode: state.explode, cut: state.cut, glow, xray: state.xray, printer: state.printer, light: state.light });
-  if (stage.content) { stage.spin.remove(stage.content); disposeGroup(stage.content); }
+  if (stage.content) { stage.spin.remove(stage.content); retire(stage.content); }
   stage.content = root;
   stage.spin.add(root);
   if (state.view === 'print') stage.spin.rotation.y = 0;
@@ -1586,7 +1652,21 @@ async function pumpDraft() {
   drafting = false; syncBusy();
   if (pendingDraft) pumpDraft(); else afterBuilds();
 }
-function afterBuilds() { if (!buildsBusy() && thumbQueue.length) setTimeout(pumpThumbs, 60); }
+function afterBuilds() {
+  if (buildsBusy()) return;
+  if (thumbQueue.length) setTimeout(pumpThumbs, 60);
+  if (laterJobs.length) whenIdle(runLater);
+}
+// Work that can wait until the first design is on screen runs in idle moments after it, one job at a time.
+const laterJobs = [];
+const whenIdle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 50));
+function runLater(deadline) {
+  while (laterJobs.length && !buildsBusy()) {
+    laterJobs.shift()();
+    if (!deadline || deadline.timeRemaining() < 8) break;
+  }
+  if (laterJobs.length && !buildsBusy()) whenIdle(runLater);
+}
 
 function onEdit(commit, structural) {
   if (structural) renderAll();
@@ -2170,15 +2250,33 @@ function rimGroup(d) {
 // material, lit from the top left, with openwork showing through to a darker ground behind it.
 const swatchCache = new Map();
 const SWATCH_LIGHT = [-0.62, 0.55, 0.56];
+function swatchData(pid) {
+  let data = swatchCache.get(pid);
+  if (!data) {
+    const P = PATTERNS[pid];
+    const S = { ...state.design.surface, ...P.def, pattern: pid, invert: false, round: P.def.round ?? 0.6, width: (P.def.width ?? 2) * 1.6, seed: 5 };
+    data = swatch(S, P.modes[0], 80, 80);
+    swatchCache.set(pid, data);
+  }
+  return data;
+}
+// Swatches are drawn when they come into sight (the Surface step is hidden at start-up); their patterns
+// are worked out in idle moments after the first design is on screen.
+const swatchWatch = typeof IntersectionObserver === 'function' ? new IntersectionObserver((ents) => {
+  for (const e of ents) if (e.isIntersecting) { swatchWatch.unobserve(e.target); drawSwatch(e.target, e.target.dataset.pid); }
+}) : null;
+function queueSwatch(cv, pid) {
+  if (!swatchWatch) { requestAnimationFrame(() => drawSwatch(cv, pid)); return; }
+  cv.dataset.pid = pid;
+  swatchWatch.observe(cv);
+}
 function drawSwatch(cv, pid) {
   const P = PATTERNS[pid];
   const mode = P.modes[0];
-  const S = { ...state.design.surface, ...P.def, pattern: pid, invert: false, round: P.def.round ?? 0.6, width: (P.def.width ?? 2) * 1.6, seed: 5 };
   const W = 80;
   cv.width = W; cv.height = W;
   const g = cv.getContext('2d');
-  let data = swatchCache.get(pid);
-  if (!data) { data = swatch(S, mode, W, W); swatchCache.set(pid, data); }
+  const data = swatchData(pid);
   // (the classic page has no swatch colours of its own: it gets these)
   const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   const face = new THREE.Color(cssVar('--swatch-face') || (dark ? '#a9a7a1' : '#e7e5e0')), hole = new THREE.Color(cssVar('--swatch-hole') || (dark ? '#2a2a29' : '#a3a19b'));
@@ -2235,11 +2333,12 @@ function renderSurface() {
   }
   const grid = h('div', { class: 'patterns', role: 'group', 'aria-label': 'Pattern' });
   const tight = !!OBJECTS[d.object].watertight;
+  swatchWatch?.disconnect(); // (the swatches of the last render are gone)
   for (const [k, p] of Object.entries(PATTERNS)) {
     const cv = h('canvas', { width: 80, height: 80, 'aria-hidden': 'true' });
     const locked = tight && !p.modes.includes('relief') && !p.modes.includes('none');
     grid.append(h('button', { class: 'pat', type: 'button', 'aria-pressed': S.pattern === k, disabled: locked, title: locked ? 'Openwork only, so it would leak' : null, onclick: () => switchPattern(k) }, cv, p.label));
-    requestAnimationFrame(() => drawSwatch(cv, k));
+    queueSwatch(cv, k);
   }
   const kids = [groupAct('Pattern', null, diceBtn('surface', 'Surface'), grid)];
   if (P.modes.length > 1) {
@@ -2561,7 +2660,7 @@ async function openShareCode(text) {
   catch (e) { toast(e instanceof ShareError ? e.message : 'Could not open that code. Try again.'); return false; }
   if (!s) { toast(`No design has the code ${formatCode(parseCode(text))}. Check it and try again.`); return false; }
   if (s.kind === 'panel') {
-    const pn = await getPanels();
+    const pn = await ensurePanels();
     if (!pn?.loadCode(JSON.stringify({ ...s.data, kind: 'panel' }))) { toast('That code holds a panel this version of Weft cannot open. Update the app and try again.'); return false; }
     showView('panels');
     toast(`Opened ${s.name || 'the panel'}`);
@@ -2574,9 +2673,6 @@ async function openShareCode(text) {
   toast(`Opened ${d.name}`);
   return true;
 }
-// (Panels is built when it is first needed)
-const getPanels = async () => panels;
-
 async function copyText(text, el) {
   try { await navigator.clipboard.writeText(text); toast('Copied'); }
   catch {
@@ -2965,7 +3061,12 @@ function cleanRender(fn, keepAids = false) {
 }
 
 // ============================================================ saved designs + collection
-const thumbRenderer = (() => {
+// The thumbnail renderer (a second WebGL context with its own lighting) is made the first time a
+// thumbnail has to be drawn, not at start-up: most visits find every picture in the cache.
+let thumbRenderer = null, thumbStage = null, thumbPrev = null;
+function thumbsReady() {
+  if (thumbStage) return true;
+  if (thumbRenderer === false) return false;
   try {
     const c = document.createElement('canvas');
     const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -2973,11 +3074,12 @@ const thumbRenderer = (() => {
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.setClearColor(0, 0);
-    return r;
-  } catch { return null; }
-})();
-const thumbStage = thumbRenderer ? makeStage(thumbRenderer) : null;
-if (thumbStage) { thumbStage.camera.aspect = 4 / 3; thumbStage.camera.updateProjectionMatrix(); }
+    thumbRenderer = r;
+    thumbStage = makeStage(r);
+    thumbStage.camera.aspect = 4 / 3; thumbStage.camera.updateProjectionMatrix();
+    return true;
+  } catch { thumbRenderer = false; return false; }
+}
 // Collection thumbnails are drawn only while the collection is on screen, one card at a time as it scrolls
 // into view, and kept between visits (keyed by the engine's version and the design), so the studio never
 // waits behind them.
@@ -3027,7 +3129,7 @@ function showThumb(img, blob) {
 // thumbnails are drawn only while their page is the one in front (the classic page shows everything)
 const thumbsWanted = () => UI !== 'v2' || document.body.dataset.view === 'collection';
 async function pumpThumbs() {
-  if (thumbBusy || buildsBusy() || !thumbQueue.length || !thumbStage || !thumbsWanted()) return;
+  if (thumbBusy || buildsBusy() || !thumbQueue.length || !thumbsWanted() || !thumbsReady()) return;
   thumbBusy = true;
   const { d, img } = thumbQueue.shift();
   try {
@@ -3040,8 +3142,12 @@ async function pumpThumbs() {
     thumbStage.camera.lookAt(f.target);
     applyLook(thumbStage, false);
     thumbRenderer.render(thumbStage.scene, thumbStage.camera);
-    // (the meshes leave the GPU straight away; the picture is encoded off the main thread)
-    thumbStage.spin.remove(root); disposeGroup(root);
+    // (the meshes leave the GPU straight away, all but the materials of the last one, which hand their
+    // shader programs on to the next thumbnail; the picture is encoded off the main thread)
+    thumbStage.spin.remove(root);
+    if (thumbPrev) disposeGroup(thumbPrev);
+    root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    thumbPrev = root;
     const blob = await new Promise((r) => thumbRenderer.domElement.toBlob(r, 'image/webp', 0.9));
     if (blob) { showThumb(img, blob); thumbDB.put(thumbKey(d), blob); }
   } catch (e) { console.warn('thumbnail', e); }
@@ -3098,6 +3204,7 @@ function openDesign(d, opts = {}) {
   renderAll();
   rebuild(true);
   commitHistory();
+  markSaved();
   showView('studio');
 }
 // 2.0 shows the studio, the collection and the guide one at a time; the classic page scrolls between them.
@@ -3112,7 +3219,7 @@ function showView(v, fromHash) {
   document.querySelectorAll('.views a[data-view]').forEach((a) => (a.dataset.view === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (!fromHash && location.hash.slice(1) !== v) { try { window.history.replaceState(null, '', v === 'studio' ? location.pathname + location.search : `#${v}`); } catch { /* sandboxed */ } }
   if (v === 'studio' && was !== 'studio') { resize(); invalidate(); }
-  if (v === 'panels') panels?.show(); else panels?.hide();
+  if (v === 'panels') ensurePanels().then((p) => { if (UI !== 'v2' || document.body.dataset.view === 'panels') p?.show(); }); else panels?.hide();
   syncUndo();
   if (v !== 'studio') { const page = $(`#${v}`); if (page && was !== v) page.scrollTop = 0; if (thumbQueue.length) setTimeout(pumpThumbs, 30); }
 }
@@ -3250,6 +3357,7 @@ function saveDesign({ quiet = false } = {}) {
   for (let k = keep.length - 1; !ok && k > 0; k--) { if (keep[k].thumb) { keep[k] = { ...keep[k], thumb: null }; ok = store.set('weft.saved', keep); } }
   if (!ok) { toast('This browser is not keeping saved designs. Copy the design code instead.'); return null; }
   state.savedId = entry.id;
+  markSaved(JSON.stringify(d));
   keepSession();
   renderSaved();
   if (!quiet) toast(dropped.length ? `Saved ${d.name}. My designs keep the ${SAVED_MAX} newest, so ${dropped.map((x) => x.design.name).join(', ')} made room.` : at >= 0 ? `Updated ${d.name} in your designs` : `Saved ${d.name} to your designs`);
@@ -3281,6 +3389,7 @@ function newDesign() {
   const d = clone(COLLECTION[0]);
   d.name = makeName(d);
   openDesign(d);
+  markSaved();
   toast('A new design. The one you had is under Recently opened in the Collection.', { label: 'Undo', run: () => travel(-1) });
 }
 
@@ -3352,15 +3461,22 @@ function restoreSession() {
 }
 
 // A .weft file is the design code as readable JSON.
-function saveDesignFile() {
-  const d = state.design;
-  return saveFile(`${slug(d.name)}.weft`, new Blob([JSON.stringify({ weft: 1, ...d }, null, 2)], { type: 'application/json' }));
+async function saveDesignFile() {
+  const d = state.design, snap = JSON.stringify(d);
+  const r = await saveFile(`${slug(d.name)}.weft`, new Blob([JSON.stringify({ weft: 1, ...d }, null, 2)], { type: 'application/json' }));
+  if (r?.path) markSaved(snap);
+  return r;
 }
 function loadCode(text) {
   // a share code (not a design written out in full) is fetched first
   const t = String(text || '').trim();
   if (!t.startsWith('{') && parseCode(t)) { openShareCode(t); return; }
-  if (panels?.loadCode(text)) { showView('panels'); toast('Panel loaded'); return; }
+  let code = null;
+  try { code = JSON.parse(t); } catch { /* not JSON: reported below */ }
+  if (code?.kind === 'panel') {
+    ensurePanels().then((p) => { if (p?.loadCode(text)) { showView('panels'); toast('Panel loaded'); } });
+    return;
+  }
   try {
     const d = JSON.parse(text.trim());
     if (d) delete d.weft;
@@ -3667,7 +3783,7 @@ if (UI === 'v2') window.addEventListener('hashchange', () => showView(location.h
 // Switching designs reloads the page into the other one; the design on the stage comes along.
 function switchUI() {
   const to = UI === 'v2' ? 'classic' : 'v2';
-  try { sessionStorage.setItem('weft.carry', JSON.stringify({ design: state.design, tab: state.tab, savedId: state.savedId })); } catch { /* the design starts fresh */ }
+  try { sessionStorage.setItem('weft.carry', JSON.stringify({ design: state.design, tab: state.tab, savedId: state.savedId, saved: savedSnap })); } catch { /* the design starts fresh */ }
   writeSession();
   store.set('weft.ui', to);
   if (desktop?.setUI) { desktop.setUI(to); return; }
@@ -3737,6 +3853,15 @@ if (desktop) {
       default: break;
     }
   });
+  // Updates download quietly; once one is in, the app offers to restart into it.
+  const told = {};
+  desktop.onUpdate?.((u) => {
+    if (u.state === 'downloading' && !told.downloading) { told.downloading = true; toast(`Weft Studio ${u.version || ''} is downloading in the background.`); }
+    if (u.state === 'ready' && !told.ready) {
+      told.ready = true;
+      toast(`Weft Studio ${u.version || ''} is ready. Restart now, or it installs when you close the app.`, { label: 'Restart to update', run: () => desktop.installUpdate() });
+    }
+  });
 }
 
 // ============================================================ boot
@@ -3749,13 +3874,17 @@ try {
     state.savedId = carry.savedId || null;
     history.stack = [JSON.stringify(state.design)]; history.at = 0;
     if (carry.tab) state.tab = carry.tab;
+    // (unsaved changes stay unsaved across the switch)
+    savedSnap = typeof carry.saved === 'string' ? carry.saved : history.stack[0];
   } else {
     // where you left off: the design and the step that were open last time
-    if (restoreSession()) { history.stack = [JSON.stringify(state.design)]; history.at = 0; }
+    if (restoreSession()) { history.stack = [JSON.stringify(state.design)]; history.at = 0; savedSnap = history.stack[0]; }
     const tab = store.get('weft.tab', 'object');
     if (STEP_IDS.includes(tab)) state.tab = tab;
   }
 } catch { /* nothing to carry */ }
+editedNow = history.stack[history.at] !== savedSnap;
+desktop?.setEdited?.(editedNow);
 document.body.dataset.tab = state.tab;
 if (state.multicolor) distinctSlots(state.design);
 refreshAccent();
@@ -3765,23 +3894,26 @@ syncToggles();
 renderCollection();
 renderSaved();
 renderRecent();
-panels = initPanels({
-  THREE, OrbitControls, RoomEnvironment, zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough, h, store, toast, saveFile, stl, sliderCtl, chipsCtl, switchCtl, group, groupAct,
-  FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo, clearStarts, shareBox,
-  getPrinter: () => state.printer,
-  setPrinter: (v) => { state.printer = v; store.set('weft.printer', v); if (state.tab === 'export') renderExport(); },
-});
 resize();
 if (state.tab !== 'object') setTab(state.tab);
 if (UI === 'v2' && location.hash) showView(location.hash.slice(1), true);
 else if (UI === 'v2' && store.get('weft.view', 'studio') === 'panels') showView('panels');
-rebuild(true);
+// The first design: a quick draft from the second worker shows it sooner, and the full build follows.
+state.version++;
+request('draft');
+request('final');
+// once the first design is on screen: fetch the Panels code ahead of its first visit (the classic page
+// shows Panels further down, so it is set up there), and work out the pattern swatches
+laterJobs.push(() => (UI === 'v2' ? import('./panels.js').catch(() => null) : ensurePanels()));
+for (const k of Object.keys(PATTERNS)) laterJobs.push(() => swatchData(k));
 qol = initQol({
   h, $, store, toast, UI, desktop, isTyping, clone, fold,
   OBJECTS, PATTERNS, SILHOUETTES, COLLECTION, ICONS, STEP_IDS,
-  state, history, panels, panelsFocused,
+  state, history, panelsFocused,
+  get panels() { return panels; },
   hasLight: (k) => hasLight(k), isFacet, watertight: (k) => !!OBJECTS[k].watertight, recentDesigns, savedDesigns: () => store.get('weft.saved', []),
   act: {
+    withPanels: (fn) => ensurePanels().then((p) => p && fn(p)),
     switchObject: (k) => { showView('studio'); setTab('object'); switchObject(k); },
     switchPattern: (k) => { showView('studio'); setTab('surface'); switchPattern(k); },
     silhouette: (k) => { const F = state.design.form, s = SILHOUETTES[k]; showView('studio'); setTab('form'); Object.assign(F, { base: s.base, top: s.top, belly: s.belly, fullness: s.fullness, lip: s.lip || 0, lipH: s.lipH || F.lipH }); onEdit(true, true); },

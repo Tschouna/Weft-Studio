@@ -1,6 +1,6 @@
 // Builds the browser version of the studio (the one published as a web page) from the same source as the
 // desktop app: CDN libraries and Google Fonts instead of the bundled copies. Output: web/
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +24,7 @@ html = block(html, 'importmap', `<script type="importmap">
   "fflate": "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"
 } }
 </script>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js">
 `);
 return html;
 };
@@ -40,5 +41,7 @@ writeFileSync(join(root, 'web/index.html'), fragment);
 writeFileSync(join(root, 'web/standalone.html'), html);
 // the classic (1.x) design, a whole page of its own beside the published one
 writeFileSync(join(root, 'web/classic.html'), forWeb('classic.html'));
-for (const f of ['app.js', 'engine.js', 'presets.js', 'worker.js', 'panel.js', 'panels.js', 'panel-worker.js', 'dem.js', 'swisstopo.js', 'palette.js', 'qol.js', 'qol.css']) cpSync(join(root, 'app', f), join(root, 'web', f));
+// every script of the studio (modules that load later, such as Panels, included)
+for (const f of readdirSync(join(root, 'app')).filter((n) => n.endsWith('.js'))) cpSync(join(root, 'app', f), join(root, 'web', f));
+cpSync(join(root, 'app', 'qol.css'), join(root, 'web', 'qol.css'));
 console.log('web/ written: index.html (for publishing), standalone.html (open from a local server), classic.html');
