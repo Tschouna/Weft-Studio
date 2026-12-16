@@ -5,6 +5,7 @@ import { zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { generate, swatch, makeProfile, easeProfile, shapeProfile, makeSection, glowTest, GLOW_STEPS, evenStyle, ENGINE_VERSION } from './engine.js';
 import { BASE, OBJECTS, SILHOUETTES, COLLECTION, clone } from './presets.js';
 import { initPanels } from './panels.js';
+import { initQol } from './qol.js';
 
 // ============================================================ catalogue
 const PATTERNS = {
@@ -266,6 +267,9 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
+// a text field, where keys type rather than act (sliders, switches and buttons are not)
+const isTyping = (el) => !!el && (el.isContentEditable || /^(textarea|select)$/i.test(el.tagName)
+  || (/^input$/i.test(el.tagName) && !/^(range|checkbox|radio|button|submit|reset|color|file)$/i.test(el.type)));
 let toastTimer = 0;
 // The desktop app (Electron) exposes window.weftDesktop; in a browser it is undefined.
 const desktop = window.weftDesktop || null;
@@ -274,7 +278,8 @@ const UI = document.querySelector('meta[name="weft-ui"]')?.content || 'classic';
 function toast(msg, action) {
   const t = $('#toast');
   t.replaceChildren(msg);
-  if (action) t.append(h('button', { class: 'toast-act', type: 'button', onclick: () => { action.run(); t.classList.remove('show'); } }, action.label));
+  // (the toast goes first, so an action can show a toast of its own)
+  if (action) t.append(h('button', { class: 'toast-act', type: 'button', onclick: () => { t.classList.remove('show'); clearTimeout(toastTimer); action.run(); } }, action.label));
   t.classList.toggle('has-act', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
@@ -304,10 +309,14 @@ const state = {
   aspect: '4:3',
   result: null,
   version: 0,
+  // the entry in My designs this design was opened from or last saved to, so saving again updates it
+  savedId: null,
 };
 const history = { stack: [JSON.stringify(state.design)], at: 0 };
 // the Panels compartment keeps its own history; undo and the top bar follow whichever is in front
 let panels = null;
+// the command palette, the shortcut list and the keys that work anywhere (qol.js)
+let qol = null;
 const panelsFocused = () => !!panels && (UI === 'v2' ? document.body.dataset.view === 'panels' : panels.active);
 function commitHistory() {
   const snap = JSON.stringify(state.design);
@@ -317,6 +326,7 @@ function commitHistory() {
   if (history.stack.length > 80) history.stack.shift();
   history.at = history.stack.length - 1;
   syncUndo();
+  keepSession();
 }
 function syncUndo() {
   if (panelsFocused()) { $('#undo').disabled = !panels.canUndo(); $('#redo').disabled = !panels.canRedo(); return; }
@@ -332,6 +342,7 @@ function travel(dir) {
   syncUndo();
   renderAll();
   rebuild(true);
+  keepSession();
 }
 
 // ============================================================ multicolour
@@ -1557,7 +1568,7 @@ async function pump() {
     present(res, v, true);
   } catch (err) {
     console.error(err);
-    if (v === state.version) toast('That combination could not be built. Try a smaller value.');
+    if (v === state.version) toast('That combination could not be built. Try a smaller value, or undo the last change.', history.at > 0 ? { label: 'Undo', run: () => travel(-1) } : null);
   }
   building = false; syncBusy();
   if (pending) pump(); else afterBuilds();
@@ -1716,6 +1727,7 @@ function renderChecks() {
 // ============================================================ panes
 function setTab(tab) {
   state.tab = tab;
+  store.set('weft.tab', tab);
   document.body.dataset.tab = tab;
   for (const t of ['object', 'form', 'surface', 'finish', 'export']) {
     $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
@@ -1742,10 +1754,22 @@ function snapTyped(v, spec) {
   const dec = (String(spec.step).split('.')[1] || '').length;
   return +(Math.round(v / spec.step) * spec.step).toFixed(dec);
 }
+// Where each slider started for the design that is open: a double-click on a slider's name (or its
+// reset button) puts it back there. Forgotten when another design, object or pattern is opened.
+const startVals = new Map();
+// (a prefix that starts with pn- is the panels' own; any other is the studio's)
+function clearStarts(prefix = '') {
+  const pn = prefix.startsWith('pn-');
+  for (const k of [...startVals.keys()]) if (k.startsWith(prefix) && (pn || !k.startsWith('pn-'))) startVals.delete(k);
+}
+const RESET_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5A6 6 0 1 1 5 13"/><path d="M4 4.5v4h4"/></svg>';
 function sliderCtl(id, label, spec, get, set, opts = {}) {
   const fmt = spec.fmt || ((x) => `${x}`);
   const input = h('input', { type: 'range', id, min: spec.min, max: spec.max, step: spec.step });
   const val = h('input', { class: 'ctl-val', type: 'text', inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off', 'aria-label': `${label}, type a value`, title: 'Type a value' });
+  if (!startVals.has(id)) startVals.set(id, get());
+  const start = startVals.get(id);
+  const reset = h('button', { class: 'ctl-reset', type: 'button', hidden: true, title: `Back to ${fmt(start)}, where this design started`, 'aria-label': `Reset ${label} to ${fmt(start)}`, html: RESET_SVG });
   let editing = false, cancel = false;
   const pctFmt = /%/.test(String(fmt(spec.max)));
   const paint = () => {
@@ -1753,8 +1777,14 @@ function sliderCtl(id, label, spec, get, set, opts = {}) {
     input.value = v;
     if (!editing) val.value = fmt(v);
     input.style.setProperty('--p', `${clamp(((v - spec.min) / (spec.max - spec.min)) * 100, 0, 100)}%`);
+    reset.hidden = !Number.isFinite(start) || Math.abs(v - start) < 1e-9;
   };
   const changed = (commit) => { if (opts.local) opts.after?.(); else onEdit(commit, opts.structural); };
+  const goBack = () => {
+    if (!Number.isFinite(start) || Math.abs(get() - start) < 1e-9) return;
+    set(start); paint(); changed(true);
+  };
+  reset.addEventListener('click', () => { goBack(); input.focus(); });
   input.addEventListener('input', () => { set(parseFloat(input.value)); paint(); changed(false); });
   input.addEventListener('change', () => { if (!opts.local) onEdit(true); });
   val.addEventListener('focus', () => {
@@ -1783,7 +1813,9 @@ function sliderCtl(id, label, spec, get, set, opts = {}) {
     if (c !== get()) { set(c); paint(); changed(true); } else paint();
   });
   paint();
-  return h('div', { class: 'ctl' }, h('label', { for: id }, label), val, input);
+  const name = h('label', { for: id, title: Number.isFinite(start) ? `Double-click to go back to ${fmt(start)}` : null }, label);
+  name.addEventListener('dblclick', (e) => { e.preventDefault(); goBack(); });
+  return h('div', { class: 'ctl' }, name, h('span', { class: 'ctl-end' }, reset, val), input);
 }
 function chipsCtl(label, options, get, set, opts = {}) {
   const wrap = h('div', { class: 'chips', role: 'group', 'aria-label': label });
@@ -1975,6 +2007,7 @@ function switchObject(k) {
   }
   keepWatertight();
   rename();
+  clearStarts();
   lastObjectKey = '';
   onEdit(true, true);
 }
@@ -2245,6 +2278,7 @@ function switchPattern(k) {
   if (OBJECTS[d.object].lamp && !OBJECTS[d.object].globe && P.modes.includes('cut')) S.mode = 'cut';
   if (OBJECTS[d.object].watertight && P.modes.includes('relief')) S.mode = 'relief';
   if (S.mode === 'cut') { S.bandBottom = Math.max(S.bandBottom, 5); S.bandTop = Math.max(S.bandTop, 4); }
+  clearStarts('s-');
   onEdit(true, true);
 }
 
@@ -2376,9 +2410,11 @@ function renderExport() {
       h('button', { class: 'btn', type: 'button', onclick: saveCover }, 'Save cover image')),
     group('Listing text', 'Title, description, print profile and tags for MakerWorld', listing,
       h('div', { class: 'btn-row' }, h('button', { class: 'btn', type: 'button', onclick: () => copyText(listing.value, listing) }, 'Copy listing text'))),
-    group('Keep this design', null,
+    group('Keep this design', 'My designs are kept on this device, in the Collection. Saving again updates the same one.',
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', type: 'button', onclick: saveDesign }, 'Save to my designs'),
+        h('button', { class: 'btn', type: 'button', onclick: () => saveDesign() }, 'Save to my designs'),
+        h('button', { class: 'btn', type: 'button', onclick: duplicateDesign, title: 'Keep this version in My designs and carry on with a copy' }, 'Duplicate as a variant')),
+      h('div', { class: 'btn-row' },
         desktop
           ? h('button', { class: 'btn', type: 'button', onclick: saveDesignFile, title: 'Ctrl+S' }, 'Save design file…')
           : h('button', { class: 'btn', type: 'button', onclick: (e) => copyText(JSON.stringify(state.design), e.currentTarget) }, 'Copy design code')),
@@ -2941,12 +2977,13 @@ const thumbWatch = typeof IntersectionObserver === 'function' ? new Intersection
 async function needThumb(job) {
   const blob = await thumbDB.get(thumbKey(job.d));
   if (blob) { showThumb(job.img, blob); return; }
-  thumbQueue.push(job);
+  // (Recently opened sits at the top of the page, so its pictures come first)
+  if (job.first) thumbQueue.unshift(job); else thumbQueue.push(job);
   pumpThumbs();
 }
-function watchThumb(card, d, img) {
+function watchThumb(card, d, img, first = false) {
   if (!thumbWatch) { thumbQueue.push({ d, img }); return; }
-  card.__thumb = { d, img };
+  card.__thumb = { d, img, first };
   thumbWatch.observe(card);
 }
 setTimeout(() => thumbDB.prune(), 8000);
@@ -2961,12 +2998,17 @@ function designCard(d, onOpen, thumb) {
       h('small', {}, `Ø ${Math.round(d.form.diameter)} × ${Math.round(d.form.height)} mm`)));
   return { card, img };
 }
-function openDesign(d) {
+function openDesign(d, opts = {}) {
+  // the design that was open goes to Recently opened, as it was left
+  if (opts.recent !== false) pushRecent(state.design);
   state.design = clone(d);
+  state.savedId = opts.savedId || null;
   // older saved designs may predate the cup and the watertight rule
   if (!OBJECTS[state.design.object]) state.design.object = 'vase';
   if (state.multicolor) distinctSlots(state.design); else ensureMulti(state.design);
   keepWatertight();
+  clearStarts();
+  renderRecent();
   lastObjectKey = '';
   state.explode = false;
   syncToggles();
@@ -2982,6 +3024,8 @@ function showView(v, fromHash) {
   if (UI !== 'v2') { $(`#${v}`).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
   const was = document.body.dataset.view;
   document.body.dataset.view = v;
+  // the studio or the panels come back on the next start
+  if (v === 'studio' || v === 'panels') store.set('weft.view', v);
   document.querySelectorAll('.views a[data-view]').forEach((a) => (a.dataset.view === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (!fromHash && location.hash.slice(1) !== v) { try { window.history.replaceState(null, '', v === 'studio' ? location.pathname + location.search : `#${v}`); } catch { /* sandboxed */ } }
   if (v === 'studio' && was !== 'studio') { resize(); invalidate(); }
@@ -3000,58 +3044,230 @@ const COLLECTION_GROUPS = [
   ['rings', 'Rings', (d) => d.object === 'ring'],
 ];
 let collectionFilter = store.get('weft.collFilter', 'all');
+let collectionQuery = '';
+let collectionCards = [];
+// what a search looks through: the name, the object, the pattern and the group a piece belongs to
+const fold = (t) => String(t ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+function designWords(d) {
+  const P = PATTERNS[d.surface?.pattern], O = OBJECTS[d.object];
+  return fold([d.name, O?.label, O?.blurb, P?.label, d.surface?.pattern === 'smooth' ? 'smooth plain' : d.surface?.mode === 'cut' ? 'openwork cut' : 'relief texture',
+    ...COLLECTION_GROUPS.filter(([k, , t]) => k !== 'all' && t(d)).map(([, l]) => l)].join(' '));
+}
+const matchesQuery = (words, q) => fold(q).split(/\s+/).filter(Boolean).every((t) => words.includes(t));
+function applyCollection() {
+  const bar = $('#collection-filters');
+  const [, , test] = COLLECTION_GROUPS.find(([k]) => k === collectionFilter) || COLLECTION_GROUPS[0];
+  let shown = 0;
+  for (const c of collectionCards) { c.card.hidden = !test(c.d) || !matchesQuery(c.words, collectionQuery); if (!c.card.hidden) shown++; }
+  bar?.querySelectorAll('button[data-f]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === collectionFilter));
+  const none = $('#coll-none');
+  if (none) {
+    none.hidden = shown > 0;
+    const q = collectionQuery.trim();
+    none.firstChild.textContent = q ? `No designs match “${q}”${collectionFilter !== 'all' ? ' in this group' : ''}. Try an object or a pattern, like “vase” or “ribs”.` : 'Nothing in this group yet.';
+  }
+  // saved designs follow the search too
+  document.querySelectorAll('#saved-grid .card-wrap[data-words]').forEach((w) => { w.hidden = !matchesQuery(w.dataset.words, collectionQuery); });
+}
+function setCollectionQuery(q) {
+  collectionQuery = q;
+  const box = $('#coll-search');
+  if (box && box.value !== q) box.value = q;
+  applyCollection();
+}
 function renderCollection() {
   const grid = $('#collection-grid');
   grid.replaceChildren();
-  const cards = [];
+  collectionCards = [];
   for (const d of COLLECTION) {
     const { card, img } = designCard(d, () => openDesign(d));
     grid.append(card);
-    cards.push({ d, card });
+    collectionCards.push({ d, card, words: designWords(d) });
     watchThumb(card, d, img);
   }
   const count = $('#coll-count');
   if (count) count.textContent = COLLECTION.length;
-  const bar = $('#collection-filters');
-  if (!bar) return;
-  const apply = () => {
-    const [, , test] = COLLECTION_GROUPS.find(([k]) => k === collectionFilter) || COLLECTION_GROUPS[0];
-    for (const { d, card } of cards) card.hidden = !test(d);
-    bar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === collectionFilter));
-  };
+  if (!$('#coll-none')) {
+    grid.after(h('div', { class: 'empty coll-none', id: 'coll-none', hidden: true }, h('span', {}, ''),
+      h('button', { class: 'btn', type: 'button', onclick: () => { collectionFilter = 'all'; store.set('weft.collFilter', 'all'); setCollectionQuery(''); $('#coll-search')?.focus(); } }, 'Show everything')));
+  }
+  // (the classic page has no filter row of its own: it gets one here)
+  let bar = $('#collection-filters');
+  if (!bar) { bar = h('div', { class: 'filters', id: 'collection-filters', role: 'group', 'aria-label': 'Filter and search the collection' }); grid.before(bar); }
+  const search = h('input', { class: 'text coll-search', id: 'coll-search', type: 'search', placeholder: 'Search the collection', 'aria-label': 'Search the collection and your designs', spellcheck: 'false', autocomplete: 'off', title: 'Search by name, object or pattern (press / to jump here)', value: collectionQuery });
+  search.addEventListener('input', () => setCollectionQuery(search.value));
+  search.addEventListener('keydown', (e) => { if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); setCollectionQuery(''); } });
   bar.replaceChildren(...COLLECTION_GROUPS.map(([k, label, test]) => {
     const n = COLLECTION.filter(test).length;
-    return n ? h('button', { class: 'chip', type: 'button', 'data-f': k, onclick: () => { collectionFilter = k; store.set('weft.collFilter', k); apply(); } }, label, h('span', {}, `${n}`)) : null;
-  }));
-  apply();
+    return n ? h('button', { class: 'chip', type: 'button', 'data-f': k, onclick: () => { collectionFilter = k; store.set('weft.collFilter', k); applyCollection(); } }, label, h('span', {}, `${n}`)) : null;
+  }), search);
+  applyCollection();
 }
+const CROSS_SVG = '<path d="M5 5l10 10M15 5L5 15"/>';
 function renderSaved() {
   const grid = $('#saved-grid');
   const saved = store.get('weft.saved', []);
-  if (!saved.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'Nothing saved yet. Use “Save to my designs” in the Export step.')); return; }
+  if (!saved.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'Nothing saved yet. Use “Save to my designs” in the Export step, or “Duplicate as a variant” to keep a version and carry on with a copy.')); return; }
   grid.replaceChildren(...saved.map((s) => {
-    const { card } = designCard(s.design, () => openDesign(s.design), s.thumb);
-    const del = h('button', { class: 'icon-btn card-del', type: 'button', 'aria-label': `Remove ${s.design.name}`, title: 'Remove', onclick: () => { store.set('weft.saved', store.get('weft.saved', []).filter((x) => x.id !== s.id)); renderSaved(); toast('Removed'); } },
-      h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', html: '<path d="M5 5l10 10M15 5L5 15"/>' }));
-    return h('div', { class: 'card-wrap' }, card, del);
+    const { card, img } = designCard(s.design, () => openDesign(s.design, { savedId: s.id }), s.thumb);
+    // designs saved without a picture get one drawn, like the collection's
+    if (!s.thumb) watchThumb(card, s.design, img);
+    const del = h('button', { class: 'icon-btn card-del', type: 'button', 'aria-label': `Remove ${s.design.name}`, title: 'Remove from my designs', onclick: () => removeSaved(s.id) },
+      h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', html: CROSS_SVG }));
+    return h('div', { class: 'card-wrap', 'data-words': designWords(s.design) }, card, del);
   }));
+  applyCollection();
 }
-function saveDesign() {
-  const d = clone(state.design);
-  let thumb = null;
+// removing asks nothing, but the toast offers it back for a few seconds
+function removeSaved(id) {
+  const list = store.get('weft.saved', []);
+  const at = list.findIndex((x) => x.id === id);
+  if (at < 0) return;
+  const [gone] = list.splice(at, 1);
+  store.set('weft.saved', list);
+  const wasOpen = state.savedId === id;
+  if (wasOpen) state.savedId = null;
+  renderSaved();
+  toast(`Removed ${gone.design.name} from your designs`, { label: 'Undo', run: () => {
+    const now = store.get('weft.saved', []);
+    now.splice(Math.min(at, now.length), 0, gone);
+    if (!store.set('weft.saved', now)) { toast('This device is not keeping saved designs.'); return; }
+    if (wasOpen && !state.savedId) state.savedId = id;
+    renderSaved();
+    toast(`${gone.design.name} is back in your designs`);
+  } });
+}
+const SAVED_MAX = 40;
+function savedThumb() {
   try {
     cleanRender(() => renderer.render(stage.scene, stage.camera));
-    const c = document.createElement('canvas'); c.width = 400; c.height = 300;
     const src = renderer.domElement, sw = src.width, sh = src.height, s = Math.min(sw / 4, sh / 3);
+    if (!sw || !sh) return null;
+    const c = document.createElement('canvas'); c.width = 400; c.height = 300;
     c.getContext('2d').drawImage(src, (sw - s * 4) / 2, (sh - s * 3) / 2, s * 4, s * 3, 0, 0, 400, 300);
-    thumb = c.toDataURL('image/png');
-  } catch { /* thumbnail is optional */ }
-  const saved = store.get('weft.saved', []);
-  saved.unshift({ id: Date.now().toString(36), design: d, thumb });
-  if (!store.set('weft.saved', saved.slice(0, 24))) { toast('This browser is not keeping saved designs. Copy the design code instead.'); return; }
-  renderSaved();
-  toast(`Saved ${d.name}`);
+    // WebP keeps a picture to a few dozen kB, so many designs fit in the browser's storage
+    const url = c.toDataURL('image/webp', 0.86);
+    return url.startsWith('data:image/webp') ? url : c.toDataURL('image/jpeg', 0.86);
+  } catch { return null; }
 }
+// Saving again updates the same entry in My designs; a design opened from the collection or a file
+// gets a new one. Returns the entry's name, or null if nothing could be kept.
+function saveDesign({ quiet = false } = {}) {
+  const d = clone(state.design);
+  const thumb = savedThumb();
+  const saved = store.get('weft.saved', []);
+  const at = state.savedId ? saved.findIndex((x) => x.id === state.savedId) : -1;
+  const entry = { id: at >= 0 ? state.savedId : `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, design: d, thumb };
+  if (at >= 0) saved.splice(at, 1);
+  saved.unshift(entry);
+  const dropped = saved.length > SAVED_MAX ? saved.slice(SAVED_MAX) : [];
+  let keep = saved.slice(0, SAVED_MAX);
+  // short of room: older designs give up their pictures (they are drawn again when shown)
+  let ok = store.set('weft.saved', keep);
+  for (let k = keep.length - 1; !ok && k > 0; k--) { if (keep[k].thumb) { keep[k] = { ...keep[k], thumb: null }; ok = store.set('weft.saved', keep); } }
+  if (!ok) { toast('This browser is not keeping saved designs. Copy the design code instead.'); return null; }
+  state.savedId = entry.id;
+  keepSession();
+  renderSaved();
+  if (!quiet) toast(dropped.length ? `Saved ${d.name}. My designs keep the ${SAVED_MAX} newest, so ${dropped.map((x) => x.design.name).join(', ')} made room.` : at >= 0 ? `Updated ${d.name} in your designs` : `Saved ${d.name} to your designs`);
+  return d.name;
+}
+// Keep this version in My designs and carry on with a copy under a new name.
+function duplicateDesign() {
+  const was = state.design.name;
+  if (!saveDesign({ quiet: true })) return;
+  const names = new Set(store.get('weft.saved', []).map((x) => x.design.name));
+  const stem = was.replace(/\s+\d+$/, '');
+  let n = 2;
+  while (names.has(`${stem} ${n}`)) n++;
+  state.design.name = `${stem} ${n}`.slice(0, 28);
+  state.savedId = null;
+  $('#design-name').value = state.design.name;
+  fitName(); syncTitle(); refreshListing();
+  commitHistory();
+  toast(`${was} is kept in your designs. You are now working on ${state.design.name}.`, { label: 'Rename', run: focusName });
+}
+function focusName() {
+  if (UI === 'v2') showView('studio');
+  const i = $('#design-name');
+  i.focus(); i.select();
+}
+// a fresh start: the first piece of the collection under a new name
+function newDesign() {
+  // named before it opens, so it is one step to undo
+  const d = clone(COLLECTION[0]);
+  d.name = makeName(d);
+  openDesign(d);
+  toast('A new design. The one you had is under Recently opened in the Collection.', { label: 'Undo', run: () => travel(-1) });
+}
+
+// ============================================================ where you left off
+// The open design is kept on this device as you work, and comes back on the next start. Designs you
+// had open before it are kept under Recently opened, as you left them.
+let sessionTimer = 0;
+function writeSession() {
+  clearTimeout(sessionTimer); sessionTimer = 0;
+  store.set('weft.current', { v: 1, design: state.design, savedId: state.savedId });
+}
+function keepSession() { clearTimeout(sessionTimer); sessionTimer = setTimeout(writeSession, 300); }
+window.addEventListener('pagehide', () => { if (sessionTimer) writeSession(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && sessionTimer) writeSession(); });
+const RECENT_MAX = 8;
+function pushRecent(d) {
+  if (!d || !d.form) return;
+  const s = JSON.stringify(d);
+  const list = store.get('weft.recent', []).filter((r) => r?.design && r.design.name !== d.name && JSON.stringify(r.design) !== s);
+  list.unshift({ design: clone(d), at: Date.now() });
+  store.set('weft.recent', list.slice(0, RECENT_MAX));
+}
+const recentDesigns = () => store.get('weft.recent', []).filter((r) => r?.design && OBJECTS[r.design.object] && r.design.form && r.design.surface);
+function renderRecent() {
+  const page = $('#collection-filters');
+  if (!page) return;
+  let wrap = $('#recent');
+  const cur = JSON.stringify(state.design);
+  const list = recentDesigns().filter((r) => JSON.stringify(r.design) !== cur).slice(0, 5);
+  if (!list.length) { wrap?.remove(); return; }
+  if (!wrap) {
+    wrap = h('section', { class: 'recent', id: 'recent', 'aria-labelledby': 'recent-title' });
+    page.before(wrap);
+  }
+  const grid = h('div', { class: 'grid recent-grid' });
+  for (const r of list) {
+    const { card, img } = designCard(r.design, () => openDesign(r.design));
+    watchThumb(card, r.design, img, true);
+    grid.append(card);
+  }
+  wrap.replaceChildren(
+    h('div', { class: 'recent-head' }, h('h3', { id: 'recent-title' }, 'Recently opened'), h('p', {}, 'Designs you had open, as you left them.'),
+      h('button', { class: 'text-btn recent-clear', type: 'button', onclick: () => {
+        const before = store.get('weft.recent', []);
+        store.set('weft.recent', []); renderRecent();
+        toast('Recently opened is cleared', { label: 'Undo', run: () => { store.set('weft.recent', before); renderRecent(); } });
+      } }, 'Clear')),
+    grid);
+}
+// Called once at start: the design from last time, unless the start before this one did not finish
+// (then it stays in Recently opened and the studio starts fresh).
+function restoreSession() {
+  const cur = store.get('weft.current', null);
+  const d = cur?.design;
+  if (!d || !OBJECTS[d.object] || !d.form || !d.surface || !d.finish) return false;
+  if (store.get('weft.boot', 'ok') === 'pending') {
+    pushRecent(d);
+    store.set('weft.current', null);
+    setTimeout(() => toast('Your last design could not be opened, so Weft started fresh. It is under Recently opened in the Collection.'), 1200);
+    return false;
+  }
+  store.set('weft.boot', 'pending');
+  state.design = clone(d);
+  state.savedId = cur.savedId || null;
+  if (!state.design.extras) state.design.extras = {};
+  ensureMulti(state.design);
+  keepWatertight();
+  return true;
+}
+
 // A .weft file is the design code as readable JSON.
 function saveDesignFile() {
   const d = state.design;
@@ -3252,7 +3468,9 @@ async function shuffle(parts = state.shuffleParts) {
   }
   if (!best) { $('#busy').classList.remove('show'); return; }
   state.design = best;
+  state.savedId = null;
   rename();
+  clearStarts();
   onEdit(true, true);
 }
 const DICE_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3"/><circle cx="7.5" cy="7.5" r=".6" fill="currentColor"/><circle cx="12.5" cy="12.5" r=".6" fill="currentColor"/><circle cx="12.5" cy="7.5" r=".6" fill="currentColor"/><circle cx="7.5" cy="12.5" r=".6" fill="currentColor"/></svg>';
@@ -3363,7 +3581,8 @@ if (UI === 'v2') window.addEventListener('hashchange', () => showView(location.h
 // Switching designs reloads the page into the other one; the design on the stage comes along.
 function switchUI() {
   const to = UI === 'v2' ? 'classic' : 'v2';
-  try { sessionStorage.setItem('weft.carry', JSON.stringify({ design: state.design, tab: state.tab })); } catch { /* the design starts fresh */ }
+  try { sessionStorage.setItem('weft.carry', JSON.stringify({ design: state.design, tab: state.tab, savedId: state.savedId })); } catch { /* the design starts fresh */ }
+  writeSession();
   store.set('weft.ui', to);
   if (desktop?.setUI) { desktop.setUI(to); return; }
   location.href = new URL(to === 'classic' ? 'classic.html' : './', location.href).href;
@@ -3380,8 +3599,9 @@ $('.steps').addEventListener('keydown', (e) => {
     setTab(n); $(`#tab-${n}`).focus(); e.preventDefault();
   }
 });
+// (text fields keep their own undo; a slider or a button does not have one, so Ctrl+Z works there too)
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !/input|textarea/i.test(document.activeElement?.tagName || '')) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && !isTyping(document.activeElement)) {
     e.preventDefault(); travel(e.shiftKey ? 1 : -1);
   }
 });
@@ -3405,7 +3625,9 @@ if (desktop) {
   const toggles = { dims: '#t-dims', ref: '#t-ref', handles: '#t-handles', xray: '#t-xray', cut: '#t-cut', spin: '#t-spin' };
   desktop.onMenu((action, arg) => {
     switch (action) {
-      case 'new': openDesign(clone(COLLECTION[0])); rename(); commitHistory(); break;
+      case 'new': newDesign(); break;
+      case 'palette': qol?.palette.open(); break;
+      case 'shortcuts': qol?.shortcuts.open(); break;
       case 'open': desktop.openDesign(); break;
       case 'load-design': loadCode(arg.text); break;
       case 'save': saveDesignFile(); break;
@@ -3428,20 +3650,23 @@ if (desktop) {
       default: break;
     }
   });
-  // F frames the piece, like the Frame button, unless you are typing
-  document.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) { if (panelsFocused()) panels.frame(); else $('#reset-view').click(); }
-  });
 }
 
 // ============================================================ boot
+const STEP_IDS = ['object', 'form', 'surface', 'finish', 'export'];
 try {
   const carry = JSON.parse(sessionStorage.getItem('weft.carry') || 'null');
   sessionStorage.removeItem('weft.carry');
   if (carry && carry.design && OBJECTS[carry.design.object]) {
     state.design = carry.design;
+    state.savedId = carry.savedId || null;
     history.stack = [JSON.stringify(state.design)]; history.at = 0;
     if (carry.tab) state.tab = carry.tab;
+  } else {
+    // where you left off: the design and the step that were open last time
+    if (restoreSession()) { history.stack = [JSON.stringify(state.design)]; history.at = 0; }
+    const tab = store.get('weft.tab', 'object');
+    if (STEP_IDS.includes(tab)) state.tab = tab;
   }
 } catch { /* nothing to carry */ }
 document.body.dataset.tab = state.tab;
@@ -3452,13 +3677,37 @@ renderAll();
 syncToggles();
 renderCollection();
 renderSaved();
+renderRecent();
 panels = initPanels({
   THREE, OrbitControls, RoomEnvironment, zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough, h, store, toast, saveFile, stl, sliderCtl, chipsCtl, switchCtl, group, groupAct,
-  FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo,
+  FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo, clearStarts,
   getPrinter: () => state.printer,
   setPrinter: (v) => { state.printer = v; store.set('weft.printer', v); if (state.tab === 'export') renderExport(); },
 });
 resize();
 if (state.tab !== 'object') setTab(state.tab);
 if (UI === 'v2' && location.hash) showView(location.hash.slice(1), true);
+else if (UI === 'v2' && store.get('weft.view', 'studio') === 'panels') showView('panels');
 rebuild(true);
+qol = initQol({
+  h, $, store, toast, UI, desktop, isTyping, clone, fold,
+  OBJECTS, PATTERNS, SILHOUETTES, COLLECTION, ICONS, STEP_IDS,
+  state, history, panels, panelsFocused,
+  hasLight: (k) => hasLight(k), isFacet, watertight: (k) => !!OBJECTS[k].watertight, recentDesigns, savedDesigns: () => store.get('weft.saved', []),
+  act: {
+    switchObject: (k) => { showView('studio'); setTab('object'); switchObject(k); },
+    switchPattern: (k) => { showView('studio'); setTab('surface'); switchPattern(k); },
+    silhouette: (k) => { const F = state.design.form, s = SILHOUETTES[k]; showView('studio'); setTab('form'); Object.assign(F, { base: s.base, top: s.top, belly: s.belly, fullness: s.fullness, lip: s.lip || 0, lipH: s.lipH || F.lipH }); onEdit(true, true); },
+    openDesign, newDesign, setTab: (t) => { showView('studio'); setTab(t); }, showView, travel,
+    shuffle: (parts) => { showView('studio'); shuffle(parts); },
+    saveDesign: () => saveDesign(), duplicateDesign, focusName, saveDesignFile,
+    copyCode: () => copyText(JSON.stringify(state.design)), loadCode,
+    exportFiles: () => { showView('studio'); setTab('export'); exportFiles(); },
+    saveCover, sendToSlicer: desktop ? sendToSlicer : null,
+    frame: () => $('#reset-view').click(),
+    printView: (on) => { showView('studio'); $(on ? '#view-print' : '#view-studio').click(); },
+    setMulticolor, theme: () => $('#theme').click(), switchUI,
+    setCollectionQuery,
+  },
+});
+store.set('weft.boot', 'ok');

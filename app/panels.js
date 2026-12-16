@@ -165,6 +165,7 @@ export function initPanels(api) {
     h('div', { class: 'chips' }, ...[['pattern', 'Pattern'], ['colour', 'Colours'], ['shape', 'Outline']].map(([k, l]) => h('button', { class: 'chip', type: 'button', onclick: () => { el.shuffleMenu.hidden = true; shuffle(k); } }, l))));
   el.caret = h('button', { class: v2 ? 'caret' : 'pill-btn caret', type: 'button', 'aria-label': 'Choose what Shuffle changes', 'aria-haspopup': 'true', title: 'Shuffle only the pattern, the colours or the outline', onclick: (e) => { e.stopPropagation(); el.shuffleMenu.hidden = !el.shuffleMenu.hidden; }, html: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12l4-4 4 4"/></svg>' });
   document.addEventListener('pointerdown', (e) => { if (!el.shuffleMenu.hidden && !e.target.closest('.shuffle-menu') && e.target !== el.caret && !el.caret.contains(e.target)) el.shuffleMenu.hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.shuffleMenu.hidden) { el.shuffleMenu.hidden = true; el.caret.focus(); } });
   const split = h('div', { class: 'split-btn' }, el.shuffle, el.caret, el.shuffleMenu);
   el.tabs = {}; el.panes = {};
   for (const [k, label, , icon] of STEPS) {
@@ -641,21 +642,63 @@ export function initPanels(api) {
     commit();
     ps.back = false;
     ps.framedView = null;
+    api.clearStarts?.('pn-');
     afterLoad();
   }
 
+  // the starting panels: a search box and a row of kinds above them
+  const PRESET_KINDS = [['all', 'All'], ['relief', 'Relief'], ['ribs', 'Ribs'], ['cut', 'Openwork'], ['moss', 'Moss']];
+  const foldText = (t) => String(t ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]+/g, ' ');
+  const presetWords = (src) => { const Pn = normalizePanel(src), pat = PANEL_PATTERNS[Pn.pattern]; return foldText([Pn.name, pat?.label, PANEL_SHAPES[Pn.shape], { cut: 'openwork', ribs: 'ribs', moss: 'moss tray', relief: 'relief' }[Pn.mode], Pn.finish.backlight ? 'backlit halo light' : ''].join(' ')); };
+  ps.presetKind = 'all'; ps.presetQuery = '';
+  function presetPicker() {
+    const cards = PANEL_PRESETS.map((pr) => ({ mode: normalizePanel(pr).mode, words: presetWords(pr), el: presetCard(pr, () => { openPanel(JSON.parse(JSON.stringify(pr))); toast(`${pr.name} opened`); }) }));
+    const grid = h('div', { class: 'pn-cards' }, ...cards.map((c) => c.el));
+    const none = h('p', { class: 'empty pn-none', hidden: true });
+    const chips = h('div', { class: 'chips pn-kinds', role: 'group', 'aria-label': 'Kind of panel' });
+    const apply = () => {
+      const terms = foldText(ps.presetQuery).split(/\s+/).filter(Boolean);
+      let n = 0;
+      for (const c of cards) { c.el.hidden = (ps.presetKind !== 'all' && c.mode !== ps.presetKind) || !terms.every((t) => c.words.includes(t)); if (!c.el.hidden) n++; }
+      chips.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === ps.presetKind));
+      none.hidden = n > 0;
+      none.textContent = ps.presetQuery.trim() ? `No starting panel matches “${ps.presetQuery.trim()}”. Try a pattern, like “dune” or “ribs”.` : 'None of this kind yet.';
+    };
+    for (const [k, l] of PRESET_KINDS) {
+      const n = k === 'all' ? cards.length : cards.filter((c) => c.mode === k).length;
+      if (n) chips.append(h('button', { class: 'chip', type: 'button', 'data-k': k, onclick: () => { ps.presetKind = k; apply(); } }, l));
+    }
+    const search = h('input', { class: 'text pn-search', type: 'search', placeholder: 'Search starting panels', 'aria-label': 'Search starting panels', spellcheck: 'false', autocomplete: 'off', value: ps.presetQuery });
+    search.addEventListener('input', () => { ps.presetQuery = search.value; apply(); });
+    search.addEventListener('keydown', (e) => { if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; ps.presetQuery = ''; apply(); } });
+    apply();
+    return [search, chips, grid, none];
+  }
+  // a deleted panel can be brought back from the toast for a few seconds
+  function deleteSaved(i) {
+    const list = store.get('weft.panels.saved', []);
+    const [gone] = list.splice(i, 1);
+    if (!gone) return;
+    store.set('weft.panels.saved', list);
+    renderPane('shape');
+    toast(`Deleted ${gone.name} from your panels`, { label: 'Undo', run: () => {
+      const now = store.get('weft.panels.saved', []);
+      now.splice(Math.min(i, now.length), 0, gone);
+      store.set('weft.panels.saved', now);
+      renderPane('shape');
+    } });
+  }
   function paneShape() {
     const Pn = P();
-    const presets = h('div', { class: 'pn-cards' }, ...PANEL_PRESETS.map((pr) => presetCard(pr, () => { openPanel(JSON.parse(JSON.stringify(pr))); toast(`${pr.name} opened`); })));
     const saved = store.get('weft.panels.saved', []);
-    const savedGrid = saved.length ? h('div', { class: 'pn-cards' }, ...saved.map((s, i) => presetCard(s, () => openPanel(s),
-      h('button', { class: 'icon-btn pn-del', type: 'button', title: `Delete ${s.name}`, 'aria-label': `Delete ${s.name}`, onclick: () => { const list = store.get('weft.panels.saved', []); list.splice(i, 1); store.set('weft.panels.saved', list); renderPane('shape'); }, html: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>' })))) : null;
+    const savedGrid = saved.length ? h('div', { class: 'pn-cards' }, ...saved.map((s, i) => presetCard(s, () => { openPanel(s); toast(`${s.name} opened`); },
+      h('button', { class: 'icon-btn pn-del', type: 'button', title: `Delete ${s.name}`, 'aria-label': `Delete ${s.name}`, onclick: () => deleteSaved(i), html: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>' })))) : null;
     const huge = !!Pn.huge, sizeMax = huge ? HUGE_MAX : 2400;
     const mf = (v) => (huge ? `${(v / 1000).toFixed(2)} m` : mmf(v));
     const sizes = huge ? [[2000, 1200], [3000, 2000], [4000, 2500], [6000, 2500], [8000, 3000], [2500, 6000]] : [[300, 300], [400, 300], [600, 400], [800, 500], [1000, 600], [500, 700]];
     return [
-      group('Starting panels', 'Each opens in its own size, pattern, colours and edge, ready to slice for your printer.', presets),
       savedGrid ? group('Your panels', 'Saved from the Export step, on this device.', savedGrid) : null,
+      group('Starting panels', 'Each opens in its own size, pattern, colours and edge, ready to slice for your printer.', ...presetPicker()),
       group('Outline', null,
         chipsCtl('', Object.entries(PANEL_SHAPES).map(([k, l]) => ({ value: k, label: l })), () => Pn.shape, (v) => { Pn.shape = v; if (v === 'oval' && Math.abs(Pn.width - Pn.height) < 60) Pn.height = Pn.width; }, local(true)),
         Pn.shape === 'rounded' ? sliderCtl('pn-corner', 'Corner radius', { min: 4, max: Math.round(Math.min(Pn.width, Pn.height) / 2), step: 1, fmt: mmf }, () => Pn.corner, (v) => { Pn.corner = v; }, local()) : null,
@@ -697,31 +740,50 @@ export function initPanels(api) {
     });
     return cv;
   }
+  // the pattern's sliders start again from the new pattern's values (for their reset buttons)
+  const PATTERN_IDS = ['pn-depth', 'pn-scale', 'pn-vary', 'pn-groove', 'pn-open', 'pn-angle', 'pn-warp', 'pn-mossd', 'pn-mossa', 'pn-rw', 'pn-rg', 'pn-ra', 'pn-rb', 'pn-rf'];
+  const forgetPatternStarts = () => PATTERN_IDS.forEach((id) => api.clearStarts?.(id));
+  // relief, ribs, openwork or a moss tray: each brings the sizes it needs
+  function applyMode(m, Pn = P()) {
+    if (Pn.mode === m) return false;
+    forgetPatternStarts();
+    const wasMoss = Pn.mode === 'moss';
+    Pn.mode = m;
+    if (wasMoss && PANEL_PATTERNS[Pn.pattern].mossy) { Pn.pattern = m === 'ribs' ? 'silk' : 'contour'; Pn.depth = Math.min(Pn.depth, 30); }
+    if (m === 'moss') {
+      // a deep tray with a frame round it
+      if (!PANEL_PATTERNS[Pn.pattern].mossy) Pn.pattern = 'topo';
+      Pn.depth = clamp(Math.max(Pn.depth, 24), 8, 60); Pn.base = Math.max(Pn.base, 4); Pn.edge = 'frame'; Pn.edgeW = clamp(Pn.edgeW, 10, 20);
+      Pn.finish.twoTone = false;
+      tunePattern(Pn, Pn.pattern);
+    } else if (m === 'cut') { Pn.depth = Math.min(Pn.depth, 4); if (Pn.tiles.seams === 'pattern') Pn.tiles.seams = 'straight'; }
+    else if (m === 'ribs') {
+      Pn.depth = Math.max(Pn.depth, 22); Pn.base = Math.max(Pn.base, 5); if (Pn.tiles.seams === 'pattern') Pn.tiles.seams = 'straight';
+      if (!RIB_FIELDS.includes(Pn.pattern)) { Pn.pattern = 'silk'; }
+      tunePattern(Pn, Pn.pattern);
+    } else Pn.depth = Math.min(Math.max(Pn.depth, 8), 30);
+    return true;
+  }
+  // any pattern, from anywhere (the command palette): the mode follows when the pattern needs another one
+  function usePattern(k) {
+    const Pn = P(), pat = PANEL_PATTERNS[k];
+    if (!pat) return;
+    if (pat.mossy) applyMode('moss');
+    else if (Pn.mode === 'moss') applyMode('relief');
+    if (Pn.mode === 'ribs' && !RIB_FIELDS.includes(k)) applyMode('relief');
+    if (Pn.mode === 'cut' && !pat.cut) Pn.mode = 'relief';
+    Pn.pattern = k;
+    tunePattern(Pn, k);
+    forgetPatternStarts();
+    commit(); rebuild(); setTab('pattern'); updateKind();
+  }
   function panePattern() {
     const Pn = P(), pat = PANEL_PATTERNS[Pn.pattern], cut = Pn.mode === 'cut', ribs = Pn.mode === 'ribs', moss = Pn.mode === 'moss';
-    const setMode = (m) => {
-      if (Pn.mode === m) return;
-      const wasMoss = Pn.mode === 'moss';
-      Pn.mode = m;
-      if (wasMoss && PANEL_PATTERNS[Pn.pattern].mossy) { Pn.pattern = m === 'ribs' ? 'silk' : 'contour'; Pn.depth = Math.min(Pn.depth, 30); }
-      if (m === 'moss') {
-        // a deep tray with a frame round it
-        if (!PANEL_PATTERNS[Pn.pattern].mossy) Pn.pattern = 'topo';
-        Pn.depth = clamp(Math.max(Pn.depth, 24), 8, 60); Pn.base = Math.max(Pn.base, 4); Pn.edge = 'frame'; Pn.edgeW = clamp(Pn.edgeW, 10, 20);
-        Pn.finish.twoTone = false;
-        tunePattern(Pn, Pn.pattern);
-      } else if (m === 'cut') { Pn.depth = Math.min(Pn.depth, 4); if (Pn.tiles.seams === 'pattern') Pn.tiles.seams = 'straight'; }
-      else if (m === 'ribs') {
-        Pn.depth = Math.max(Pn.depth, 22); Pn.base = Math.max(Pn.base, 5); if (Pn.tiles.seams === 'pattern') Pn.tiles.seams = 'straight';
-        if (!RIB_FIELDS.includes(Pn.pattern)) { Pn.pattern = 'silk'; }
-        tunePattern(Pn, Pn.pattern);
-      } else Pn.depth = Math.min(Math.max(Pn.depth, 8), 30);
-      commit(); rebuild(); renderAll();
-    };
+    const setMode = (m) => { if (applyMode(m, Pn)) { commit(); rebuild(); renderAll(); } };
     const grid = h('div', { class: 'patterns', role: 'group', 'aria-label': 'Pattern' });
     for (const k of moss ? MOSS_ORDER : PANEL_PATTERN_ORDER) {
       const p = PANEL_PATTERNS[k], off = cut && !p.cut;
-      grid.append(h('button', { class: 'pat', type: 'button', 'aria-pressed': Pn.pattern === k, disabled: off, title: off ? `${p.label} has no openwork` : p.note, onclick: () => { Pn.pattern = k; tunePattern(Pn, k); commit(); rebuild(); renderAll(); } }, patternSwatch(k), p.label));
+      grid.append(h('button', { class: 'pat', type: 'button', 'aria-pressed': Pn.pattern === k, disabled: off, title: off ? `${p.label} has no openwork` : p.note, onclick: () => { Pn.pattern = k; tunePattern(Pn, k); forgetPatternStarts(); commit(); rebuild(); renderAll(); } }, patternSwatch(k), p.label));
     }
     const radial = pat.radial;
     const img = pat.image || pat.tone;
@@ -1251,6 +1313,7 @@ export function initPanels(api) {
       if (!Pn.finish.backlight) Pn.finish.wall = pick(WALLS.slice(0, 5))[1];
     }
     if (what === 'all') Pn.name = newName();
+    api.clearStarts?.('pn-');
     el.name.value = Pn.name;
     fitName();
     commit();
@@ -1563,11 +1626,17 @@ export function initPanels(api) {
       await saveFile(`${name}.zip`, new Blob([zipSync(files, { level: 6 })], { type: 'application/zip' }));
     } catch (e) { console.error(e); toast('Could not build the fit test'); }
   }
+  // a panel saved again under the same name replaces the older one (the toast can bring that back)
   function saveToDevice() {
     const list = store.get('weft.panels.saved', []);
+    const before = JSON.parse(JSON.stringify(list));
+    const at = list.findIndex((x) => x.name === P().name);
+    if (at >= 0) list.splice(at, 1);
     list.unshift(JSON.parse(JSON.stringify(P())));
     if (list.length > 24) list.length = 24;
-    if (store.set('weft.panels.saved', list)) toast(`${P().name} saved to your panels`); else toast('This browser is not keeping saved panels');
+    if (!store.set('weft.panels.saved', list)) { toast('This browser is not keeping saved panels'); return; }
+    if (ps.tab === 'shape') renderPane('shape');
+    toast(at >= 0 ? `Updated ${P().name} in your panels` : `${P().name} saved to your panels`, at >= 0 ? { label: 'Undo', run: () => { store.set('weft.panels.saved', before); if (ps.tab === 'shape') renderPane('shape'); } } : null);
   }
   async function saveCover() {
     const W = 2000, Hh = 1500, size = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio();
@@ -1697,6 +1766,18 @@ export function initPanels(api) {
     shuffle,
     refreshTheme() { swatchCache.clear(); renderPane(ps.tab); },
     frame: () => frame(false),
+    // for the command palette and the keys that work anywhere
+    steps: STEPS.map(([k, label, sub]) => ({ id: k, label, sub })),
+    setTab: (k) => { if (el.tabs[k]) setTab(k); },
+    get tab() { return ps.tab; },
+    get panel() { return P(); },
+    open: (src) => { openPanel(JSON.parse(JSON.stringify(src))); toast(`${normalizePanel(src).name} opened`); },
+    saved: () => store.get('weft.panels.saved', []),
+    usePattern,
+    saveToDevice,
+    saveCover,
+    copyCode: () => copyText(JSON.stringify(P())),
+    focusName: () => { el.name.focus(); el.name.select(); },
     loadCode(text) { try { const o = JSON.parse(text); if (o && o.kind === 'panel') { openPanel(o); return true; } } catch { /* not a panel */ } return false; },
     get active() { return ps.active; },
   };
