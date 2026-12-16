@@ -226,11 +226,13 @@ export function initPanels(api) {
   scene.add(panelRoot);
   let tileGroups = [], beds = null, partsGroup = null, mossMesh = null;
   const mossMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, envMapIntensity: 0.25 });
-  // (shadows are drawn again only when something other than the camera changed)
-  let needs = true, needsShadow = true;
-  const invalidate = () => { needs = true; needsShadow = true; };
+  // (shadows are drawn again only when something other than the camera changed; with nothing to draw the
+  // loop stops, and invalidate() starts it again)
+  let needs = true, needsShadow = true, frameId = 0;
+  const wake = () => { if (!frameId) frameId = requestAnimationFrame(loop); };
+  const invalidate = () => { needs = true; needsShadow = true; wake(); };
   renderer.shadowMap.autoUpdate = false;
-  controls.addEventListener('change', () => { needs = true; });
+  controls.addEventListener('change', () => { needs = true; wake(); });
   function resize() {
     const r = el.stage.getBoundingClientRect();
     if (!r.width || !r.height) return;
@@ -242,13 +244,15 @@ export function initPanels(api) {
   new ResizeObserver(resize).observe(el.stage);
   const _v = new THREE.Vector3();
   function loop() {
-    if (ps.active) {
-      if (controls.update()) needs = true;
-      if (needs) { renderer.shadowMap.needsUpdate = needsShadow; renderer.render(scene, camera); placeLabels(); needs = needsShadow = false; }
-    }
-    requestAnimationFrame(loop);
+    frameId = 0;
+    if (!ps.active || document.hidden) return;
+    const gliding = controls.update();
+    if (gliding) needs = true;
+    if (needs) { renderer.shadowMap.needsUpdate = needsShadow; renderer.render(scene, camera); placeLabels(); needs = needsShadow = false; }
+    if (gliding) wake();
   }
-  requestAnimationFrame(loop);
+  wake();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidate(); });
 
   const mats = { base: null, tips: null };
   function material(hex) {
@@ -256,12 +260,15 @@ export function initPanels(api) {
     return new THREE.MeshPhysicalMaterial({ color: new THREE.Color(hex), roughness: M.roughness, metalness: M.metalness, sheen: M.sheen, sheenRoughness: 0.6, clearcoat: M.clearcoat, envMapIntensity: M.env * 0.45 });
   }
   function refreshMaterials() {
-    mats.base?.dispose(); mats.tips?.dispose();
+    const old = [mats.base, mats.tips];
     mats.base = material(P().finish.color); mats.tips = material(P().finish.color2);
     panelRoot.traverse((o) => { if (o.isMesh && o.userData.tone !== undefined) o.material = o.userData.tone ? mats.tips : mats.base; });
     wallMat.color.set(P().finish.wall);
     applyLook();
     invalidate();
+    // (the old materials go after the next frame, once the new ones have taken over their shader programs:
+    // a new colour then never waits for its shaders to compile again)
+    requestAnimationFrame(() => old.forEach((m) => m?.dispose()));
   }
   function geometry(m) {
     const g = new THREE.BufferGeometry();
