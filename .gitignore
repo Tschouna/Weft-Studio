@@ -5,3 +5,4 @@ app/vendor/
 test/out/
 *.log
 .DS_Store
+.claude/worktrees/
