@@ -170,7 +170,7 @@ export function initPanels(api) {
   for (const [k, label, , icon] of STEPS) {
     const n = String(STEPS.findIndex((s) => s[0] === k) + 1).padStart(2, '0');
     el.tabs[k] = h('button', { role: 'tab', id: `pn-tab-${k}`, 'aria-controls': `pn-pane-${k}`, 'aria-selected': 'false', title: label, onclick: () => setTab(k) },
-      ...(v2 ? [svgIcon(icon), h('b', {}, label), h('span', {}, n)] : [h('span', {}, n), h('b', {}, label)]));
+      ...(v2 ? [svgIcon(icon), h('b', {}, label)] : [h('span', {}, n), h('b', {}, label)]));
     el.panes[k] = h('div', { class: 'pane', id: `pn-pane-${k}`, role: 'tabpanel', 'aria-labelledby': `pn-tab-${k}`, hidden: true });
   }
   el.steps = h('div', { class: 'steps', role: 'tablist', 'aria-label': 'Panel steps', 'aria-orientation': v2 ? 'vertical' : 'horizontal' }, ...Object.values(el.tabs));
@@ -186,7 +186,7 @@ export function initPanels(api) {
     root.replaceChildren(
       el.steps,
       h('aside', { class: 'inspector', 'aria-label': 'Panel controls' },
-        h('div', { class: 'inspector-head pn-head' }, h('div', { class: 'step-title' }, el.headNum, el.headTitle), el.headSub),
+        h('div', { class: 'inspector-head pn-head' }, h('div', { class: 'step-title' }, el.headTitle), el.headSub),
         el.panesWrap),
       h('div', { class: 'viewport' }, el.stage, h('footer', { class: 'statusbar' }, el.readout, el.status)));
   } else {
@@ -326,6 +326,7 @@ export function initPanels(api) {
     if (partsGroup) partsGroup.visible = ps.view === 'print';
     if (mossMesh) mossMesh.visible = ps.view === 'wall' && !ps.back && ps.moss !== false;
     wall.visible = ps.view !== 'print' && !ps.back;
+    wallTone();
     if (ps.view === 'print') {
       const bd = bed(), n = tileGroups.length + (partsGroup ? 1 : 0), cols = Math.ceil(Math.sqrt(n)), gap = 40;
       beds = new THREE.Group();
@@ -415,7 +416,14 @@ export function initPanels(api) {
     wallMat.color.set(P().finish.wall);
     if (night) wallMat.color.multiplyScalar(0.55);
     el.stage.classList.toggle('night', !!night);
+    wallTone();
     invalidate();
+  }
+  // the name and tools over the stage read light or dark to suit the wall behind them, while it shows
+  function wallTone() {
+    const wl = wallMat.color.clone().convertLinearToSRGB(), dark = el.stage.classList.contains('night') || 0.2126 * wl.r + 0.7152 * wl.g + 0.0722 * wl.b < 0.42;
+    el.stage.classList.toggle('wall-dark', wall.visible && dark);
+    el.stage.classList.toggle('wall-light', wall.visible && !dark);
   }
   function frame(keepDir = false) {
     const res = ps.res; if (!res) return;
@@ -588,10 +596,10 @@ export function initPanels(api) {
     }
     return { w: n, h: n, data };
   })();
-  function shade(cv, src, { w = 160, hgt = 120, light = true } = {}) {
+  function shade(cv, src, { w = 160, hgt = 120, light = true, fill = false } = {}) {
     const Pn = normalizePanel(src);
     const C = _compile(Pn, src === P() ? imgOpt() : PANEL_PATTERNS[Pn.pattern].image ? sample : null, src === P() ? demOpt() : null);
-    const sc = Math.min(w / Pn.width, hgt / Pn.height) * 0.92, cw = w, ch = hgt;
+    const sc = Math.min(w / Pn.width, hgt / Pn.height) * (fill ? 1 : 0.92), cw = w, ch = hgt;
     cv.width = cw; cv.height = ch;
     const g = cv.getContext('2d'), img = g.createImageData(cw, ch);
     const T = new Float32Array(cw * ch), M = new Uint8Array(cw * ch), G = C.mossMode ? new Float32Array(cw * ch) : null;
@@ -603,6 +611,16 @@ export function initPanels(api) {
     const mossCol = C.mossMode ? new THREE.Color(Pn.moss.color) : null;
     const base = new THREE.Color(Pn.finish.color), tips = new THREE.Color(Pn.finish.color2), bg = new THREE.Color(Pn.finish.wall);
     const lx = -0.62, ly = 0.55, lz = 0.56, px = 1 / sc;
+    const slope = (k, i) => [(T[Math.min(k + 1, k - i + cw - 1)] - T[Math.max(k - 1, k - i)]) / (2 * px), (T[Math.max(k - cw, i)] - T[Math.min(k + cw, (ch - 1) * cw + i)]) / (2 * px)];
+    // (a pattern swatch evens out its slopes, as the studio's do, so a soft pattern reads as clearly as a bold one)
+    let gain = 1;
+    if (fill) {
+      const mags = [];
+      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) { const k = j * cw + i; if (M[k] && !(G && G[k] > 0.4)) mags.push(Math.hypot(...slope(k, i))); }
+      mags.sort((a, b) => a - b);
+      const p90 = mags[Math.floor(mags.length * 0.9)] || 0;
+      if (p90 > 1e-3) gain = Math.min(4, Math.max(0.6, 0.75 / p90));
+    }
     for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
       const k = j * cw + i, o = k * 4;
       let col;
@@ -612,7 +630,7 @@ export function initPanels(api) {
         const mot = 0.82 + 0.18 * Math.sin(i * 1.9 + Math.sin(j * 1.3) * 2.5) * Math.cos(j * 1.7 + i * 0.4);
         col = mossCol.clone().multiplyScalar(mot * (1.05 + 0.3 * Math.min(1, G[k] / 3))).addScalar(0.03);
       } else {
-        const tx = (T[Math.min(k + 1, k - i + cw - 1)] - T[Math.max(k - 1, k - i)]) / (2 * px), ty = (T[Math.max(k - cw, i)] - T[Math.min(k + cw, (ch - 1) * cw + i)]) / (2 * px);
+        const [sx, sy] = slope(k, i), tx = sx * gain, ty = sy * gain;
         const nl = Math.hypot(tx, ty, 1), dot = Math.max(0, (-tx * lx - ty * ly + lz) / nl);
         const c0 = C.twoTone && T[k] > C.zc ? tips : base, lift = 0.16 * dot ** 6;
         col = c0.clone().multiplyScalar(0.38 + 0.8 * dot).addScalar(lift);
@@ -681,19 +699,26 @@ export function initPanels(api) {
     ];
   }
   const swatchCache = new Map();
-  function patternSwatch(k) {
-    const cv = h('canvas', { width: 64, height: 64, 'aria-hidden': 'true' });
+  // every swatch is drawn like the studio's: one material lit from the top left, openwork showing a darker ground
+  const swatchTones = () => {
     const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    const ck = `${k}-${P().mode === 'cut' && PANEL_PATTERNS[k].cut ? 'cut' : 'rel'}-${dark}-${PANEL_PATTERNS[k].mossy ? P().moss.color : ''}`;
+    const cs = getComputedStyle(document.documentElement);
+    return { color: cs.getPropertyValue('--swatch-face').trim() || (dark ? '#a9a7a1' : '#e7e5e0'), wall: cs.getPropertyValue('--swatch-hole').trim() || (dark ? '#2a2a29' : '#a3a19b') };
+  };
+  function patternSwatch(k) {
+    const SW = 80;
+    const cv = h('canvas', { width: SW, height: SW, 'aria-hidden': 'true' });
+    const tones = swatchTones();
+    const ck = `${k}-${P().mode === 'cut' && PANEL_PATTERNS[k].cut ? 'cut' : 'rel'}-${tones.color}-${tones.wall}-${PANEL_PATTERNS[k].mossy ? P().moss.color : ''}`;
     const done = swatchCache.get(ck);
     if (done) { cv.getContext('2d').drawImage(done, 0, 0); return cv; }
     idle(() => {
       const pat = PANEL_PATTERNS[k];
       const src = pat.mossy ? panelDefaults({ pattern: k, mode: 'moss', width: 120, height: 120, scale: { topo: 24, stones: 14, meander: 26, zen: 26, drift: 22, pools: 22, hive: 17 }[k] || 24, depth: 18, edge: 'frame', edgeW: 5, seed: 3, moss: { amount: 0.35, color: P().moss.color },
-        finish: { color: dark ? '#cfcec7' : '#eeebe4', wall: dark ? '#22231f' : '#ffffff' } }) : panelDefaults({ pattern: k, mode: P().mode === 'cut' && pat.cut ? 'cut' : 'relief', width: 120, height: 120, scale: k === 'reed' ? 14 : k === 'halftone' ? 12 : k === 'contour' || k === 'ridge' ? 34 : k === 'sunburst' || k === 'vortex' || k === 'ripple' ? 18 : 30, depth: 8, edge: 'flush', seed: 3,
-        finish: { color: dark ? '#cfcec7' : '#eeebe4', wall: dark ? '#22231f' : '#ffffff' } });
-      shade(cv, src, { w: 64, hgt: 64, light: false });
-      const c2 = document.createElement('canvas'); c2.width = 64; c2.height = 64; c2.getContext('2d').drawImage(cv, 0, 0); swatchCache.set(ck, c2);
+        finish: tones }) : panelDefaults({ pattern: k, mode: P().mode === 'cut' && pat.cut ? 'cut' : 'relief', width: 120, height: 120, scale: k === 'reed' ? 14 : k === 'halftone' ? 12 : k === 'contour' || k === 'ridge' ? 34 : k === 'sunburst' || k === 'vortex' || k === 'ripple' ? 18 : 30, depth: 8, edge: 'flush', seed: 3,
+        finish: tones });
+      shade(cv, src, { w: SW, hgt: SW, light: true, fill: true });
+      const c2 = document.createElement('canvas'); c2.width = SW; c2.height = SW; c2.getContext('2d').drawImage(cv, 0, 0); swatchCache.set(ck, c2);
     });
     return cv;
   }
@@ -1626,7 +1651,7 @@ export function initPanels(api) {
 .pn-root { --pn-raised: var(--raised, #fff); --pn-line: var(--line, #ddd); --pn-muted: var(--muted, #777); }
 .pn-stage canvas { cursor: grab; }
 .pn-labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.pn-labels span { position: absolute; left: 0; top: 0; font: 600 12px/1 var(--f-mono, monospace); color: var(--ink); background: color-mix(in srgb, var(--pn-raised) 86%, transparent); border: 1px solid var(--pn-line); border-radius: 6px; padding: 4px 6px; white-space: nowrap; }
+.pn-labels span { position: absolute; left: 0; top: 0; font: 600 12px/1 var(--f-num, var(--f-mono, monospace)); font-variant-numeric: tabular-nums; color: var(--ink); background: color-mix(in srgb, var(--pn-raised) 86%, transparent); border: 1px solid var(--pn-line); border-radius: 6px; padding: 4px 6px; white-space: nowrap; }
 .pn-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pn-card { border: 1px solid var(--pn-line); background: var(--pn-raised); border-radius: 10px; padding: 0 0 8px; display: grid; gap: 2px; text-align: left; overflow: hidden; color: inherit; transition: border-color 0.12s, transform 0.12s; width: 100%; }
 .pn-card:hover { border-color: var(--faint, #aaa); transform: translateY(-1px); }
@@ -1640,8 +1665,8 @@ export function initPanels(api) {
 .pn-map-out { fill: color-mix(in srgb, var(--pn-raised) 85%, transparent); stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .pn-map-seam { stroke: var(--accent); stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .pn-map-joint { fill: var(--accent); }
-.pn-map-label { fill: var(--ink); font-family: var(--f-mono, monospace); font-weight: 600; }
-.pn-map-cap { font: 11px var(--f-mono, monospace); color: var(--pn-muted); }
+.pn-map-label { fill: var(--ink); font-family: var(--f-num, var(--f-mono, monospace)); font-weight: 600; }
+.pn-map-cap { font: 11px var(--f-num, var(--f-mono, monospace)); color: var(--pn-muted); }
 .pn-picrow { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: center; }
 .pn-pic { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--pn-line); display: grid; place-items: center; font-size: 11px; color: var(--pn-muted); text-align: center; }
 .pn-geo-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }

@@ -1353,29 +1353,31 @@ function renderRefPick() {
 // ============================================================ shape handles
 // Points on the silhouette you can drag. They sit in a vertical plane facing the camera, so they
 // stay on the visible outline while the piece turns underneath them.
-const handleState = { group: new THREE.Group(), items: [], line: null, drag: null, hover: null, right: new THREE.Vector3(1, 0, 0), accent: new THREE.Color('#3243c4') };
+const handleState = { group: new THREE.Group(), items: [], line: null, drag: null, hover: null, right: new THREE.Vector3(1, 0, 0), accent: new THREE.Color('#3657d6') };
 stage.scene.add(handleState.group);
 const HANDLE_IDS = ['top', 'belly', 'full', 'base'];
 (() => {
   const geo = new THREE.SphereGeometry(1, 24, 16);
   for (const id of HANDLE_IDS) {
-    const outer = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
-    const inner = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x3243c4, depthTest: false, transparent: true }));
-    inner.scale.setScalar(0.66);
-    outer.renderOrder = 10; inner.renderOrder = 11;
-    outer.add(inner);
+    // (the outer sphere is not drawn: it is the area you can grab; what shows is a white dot in an accent ring)
+    const outer = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ visible: false }));
+    const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x3657d6, depthTest: false, transparent: true }));
+    const dot = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
+    ring.scale.setScalar(0.6); dot.scale.setScalar(0.42);
+    outer.renderOrder = 10; ring.renderOrder = 11; dot.renderOrder = 12;
+    outer.add(ring, dot);
     outer.userData.handle = id;
     handleState.group.add(outer);
     handleState.items.push(outer);
   }
   const lineGeo = new THREE.BufferGeometry();
   lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3));
-  handleState.line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x3243c4, depthTest: false, transparent: true, opacity: 0.85 }));
+  handleState.line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x3657d6, depthTest: false, transparent: true, opacity: 0.55 }));
   handleState.line.renderOrder = 9;
   handleState.line.frustumCulled = false;
   handleState.group.add(handleState.line);
 })();
-function refreshAccent() { handleState.accent.set(cssVar('--accent') || '#3243c4'); invalidate(); }
+function refreshAccent() { handleState.accent.set(cssVar('--accent') || '#3657d6'); invalidate(); }
 
 let profileMemo = { key: '', fn: null };
 // a hanging or wall planter whose bottom closes in a dome (round or pointed) instead of a flat base
@@ -1418,6 +1420,8 @@ function updateHandles() {
     engineToWorld(d, hr, hz, m.position);
     const hot = handleState.hover === id || handleState.drag?.id === id;
     m.scale.setScalar(cam.position.distanceTo(m.position) * (hot ? 0.0115 : 0.0085));
+    // the dot grows a little more than the ring when it is under the pointer
+    m.children[1].scale.setScalar(hot ? 0.47 : 0.42);
     m.children[0].material.color.copy(handleState.accent);
   }
   const pos = handleState.line.geometry.attributes.position;
@@ -2128,37 +2132,62 @@ function rimGroup(d) {
 }
 
 // ---------- 03 surface
+// Every swatch is drawn the same way, here and in Panels: the pattern as a height field in one
+// material, lit from the top left, with openwork showing through to a darker ground behind it.
 const swatchCache = new Map();
+const SWATCH_LIGHT = [-0.62, 0.55, 0.56];
 function drawSwatch(cv, pid) {
   const P = PATTERNS[pid];
   const mode = P.modes[0];
   const S = { ...state.design.surface, ...P.def, pattern: pid, invert: false, round: P.def.round ?? 0.6, width: (P.def.width ?? 2) * 1.6, seed: 5 };
-  const W = 64;
+  const W = 80;
   cv.width = W; cv.height = W;
   const g = cv.getContext('2d');
-  const ink = cssVar('--ink') || '#1b1c1a';
   let data = swatchCache.get(pid);
   if (!data) { data = swatch(S, mode, W, W); swatchCache.set(pid, data); }
-  const img = g.createImageData(W, W);
-  const c = new THREE.Color(ink);
-  const ir = Math.round(c.r * 255), ig = Math.round(c.g * 255), ib = Math.round(c.b * 255);
-  const dark = c.r + c.g + c.b < 1.5;
+  // (the classic page has no swatch colours of its own: it gets these)
+  const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  const face = new THREE.Color(cssVar('--swatch-face') || (dark ? '#a9a7a1' : '#e7e5e0')), hole = new THREE.Color(cssVar('--swatch-hole') || (dark ? '#2a2a29' : '#a3a19b'));
+  // heights in pixels, row 0 at the top: relief at a set strength, openwork strips rounded over at their edges,
+  // and Smooth a gently curved wall
+  const H = new Float32Array(W * W), solid = new Uint8Array(W * W);
   let mx = 0.001;
   if (data.D) for (const v of data.D) mx = Math.max(mx, v);
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-    const id = (W - 1 - y) * W + x, o = (y * W + x) * 4;
-    let a = 0, shade = 1;
-    if (mode === 'cut') a = data.F[id] > 0 ? 235 : 0;
-    else if (data.D) {
-      const hgt = data.D[id] / mx;
-      const xr = (W - 1 - y) * W + Math.min(W - 1, x + 1), xl = (W - 1 - y) * W + Math.max(0, x - 1);
-      const yu = Math.max(0, W - 2 - y) * W + x, yd = Math.min(W - 1, W - y) * W + x;
-      const gx = (data.D[xr] - data.D[xl]) / mx, gy = (data.D[yu] - data.D[yd]) / mx;
-      shade = clamp(0.5 - gx * 0.9 + gy * 0.9, 0, 1);
-      a = 40 + hgt * 120 + shade * 70;
+    const id = (W - 1 - y) * W + x, k = y * W + x;
+    const on = mode !== 'cut' || data.F[id] > 0;
+    solid[k] = on ? 1 : 0;
+    if (!on) continue;
+    let hgt = mode === 'cut' ? Math.sqrt(Math.min(1, data.F[id] / 1.8)) * 2.4 : 0;
+    if (data.D) hgt += (data.D[id] / mx) * (mode === 'cut' ? 1.4 : 4.5);
+    if (mode === 'none') { const u = (x + 0.5) / W - 0.5; hgt = Math.sqrt(Math.max(0, W * W * 1.21 - (u * W) ** 2)); }
+    H[k] = hgt;
+  }
+  // slopes, evened out so a soft pattern reads as clearly as a bold one
+  const TX = new Float32Array(W * W), TY = new Float32Array(W * W), mags = [];
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const k = y * W + x;
+    if (!solid[k]) continue;
+    TX[k] = (H[y * W + Math.min(W - 1, x + 1)] - H[y * W + Math.max(0, x - 1)]) / 2;
+    TY[k] = (H[Math.max(0, y - 1) * W + x] - H[Math.min(W - 1, y + 1) * W + x]) / 2;
+    mags.push(Math.hypot(TX[k], TY[k]));
+  }
+  mags.sort((a, b) => a - b);
+  const p90 = mags[Math.floor(mags.length * 0.9)] || 0, gain = mode === 'none' || p90 < 1e-3 ? 1 : clamp(0.75 / p90, 0.6, 4);
+  const [lx, ly, lz] = SWATCH_LIGHT;
+  const img = g.createImageData(W, W), col = new THREE.Color();
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const k = y * W + x, o = k * 4;
+    if (!solid[k]) {
+      // the ground behind the openwork, in the shadow of the edge above and to the left
+      col.copy(hole).multiplyScalar(0.96);
+      if (x > 0 && y > 0 && solid[k - W - 1]) col.multiplyScalar(0.8);
+    } else {
+      const tx = TX[k] * gain, ty = TY[k] * gain;
+      const dot = Math.max(0, (-tx * lx - ty * ly + lz) / Math.hypot(tx, ty, 1));
+      col.copy(face).multiplyScalar(0.38 + 0.8 * dot).addScalar(0.16 * dot ** 6);
     }
-    const k = dark ? 1 - (1 - shade) * 0.35 : 1;
-    img.data[o] = ir * k; img.data[o + 1] = ig * k; img.data[o + 2] = ib * k; img.data[o + 3] = a;
+    img.data[o] = Math.min(255, col.r * 255); img.data[o + 1] = Math.min(255, col.g * 255); img.data[o + 2] = Math.min(255, col.b * 255); img.data[o + 3] = 255;
   }
   g.putImageData(img, 0, 0);
 }
@@ -2173,7 +2202,7 @@ function renderSurface() {
   const grid = h('div', { class: 'patterns', role: 'group', 'aria-label': 'Pattern' });
   const tight = !!OBJECTS[d.object].watertight;
   for (const [k, p] of Object.entries(PATTERNS)) {
-    const cv = h('canvas', { width: 64, height: 64, 'aria-hidden': 'true' });
+    const cv = h('canvas', { width: 80, height: 80, 'aria-hidden': 'true' });
     const locked = tight && !p.modes.includes('relief') && !p.modes.includes('none');
     grid.append(h('button', { class: 'pat', type: 'button', 'aria-pressed': S.pattern === k, disabled: locked, title: locked ? 'Openwork only, so it would leak' : null, onclick: () => switchPattern(k) }, cv, p.label));
     requestAnimationFrame(() => drawSwatch(cv, k));
@@ -2302,9 +2331,9 @@ function colorChangeHeights(d) {
 }
 function multiGroup(d) {
   if (!state.multicolor) {
-    return group('Multicolor', 'Off',
+    return group('Multicolour', 'Off',
       h('p', { class: 'note' }, 'Split the piece into colour bands for an AMS, MMU or a manual filament change. The switch lives in the top bar and stays put while you shuffle.'),
-      h('button', { class: 'btn', type: 'button', onclick: () => setMulticolor(true) }, 'Turn on multicolor'));
+      h('button', { class: 'btn', type: 'button', onclick: () => setMulticolor(true) }, 'Turn on multicolour'));
   }
   const M = ensureMulti(d), n = slotsUsed(bandsFor(d));
   const relayout = () => { renderFinish(); rebuild(true); commitHistory(); syncMultiDots(); };
@@ -2333,7 +2362,7 @@ function multiGroup(d) {
       ...swatchRow(`Colour ${k + 1}`, () => M.slots[k - 1] || d.finish.color, (c) => { M.slots[k - 1] = c; update(); })));
   }
   update();
-  return h('div', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', {}, 'Multicolor'), sub),
+  return h('div', { class: 'group' }, h('div', { class: 'group-head' }, h('h3', {}, 'Multicolour'), sub),
     h('div', { class: 'mc-body' }, strip, h('div', { class: 'mc-ctl' }, ...ctl)), ...rows, note, warn);
 }
 let multiUi = null;
@@ -2956,7 +2985,7 @@ function designCard(d, onOpen, thumb) {
   if (thumb) img.src = thumb;
   const P = PATTERNS[d.surface.pattern];
   const card = h('button', { class: 'card', type: 'button', onclick: onOpen },
-    h('div', { class: 'thumb' }, thumb ? null : h('span', { class: 'ph' }, 'rendering…'), img),
+    h('div', { class: 'thumb' }, thumb ? null : h('span', { class: 'ph' }, 'Rendering…'), img),
     h('div', { class: 'meta' }, h('b', {}, d.name), h('span', {}, `${OBJECTS[d.object].label} · ${d.surface.pattern === 'smooth' ? 'Smooth' : `${P.label} ${d.surface.mode === 'cut' ? 'openwork' : 'relief'}`}`),
       h('small', {}, `Ø ${Math.round(d.form.diameter)} × ${Math.round(d.form.height)} mm`)));
   return { card, img };
@@ -3334,7 +3363,7 @@ function setMulticolor(on) {
   syncToggles();
   renderFinish();
   rebuild(true);
-  toast(on ? 'Multicolor on: the piece splits into colour bands at layer lines' : 'Multicolor off');
+  toast(on ? 'Multicolour on: the piece splits into colour bands at layer lines' : 'Multicolour off');
 }
 $('#mc-toggle').addEventListener('click', () => setMulticolor(!state.multicolor));
 function setHandles(on) { state.handles = on; store.set('weft.handles', on); syncToggles(); updateHandles(); invalidate(); }
