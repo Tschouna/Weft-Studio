@@ -150,7 +150,8 @@ export function initPanels(api) {
   el.statusBtn = h('button', { type: 'button', title: 'Open the print check', onclick: () => setTab('export') }, h('span', { class: 'dot' }), el.statusText);
   el.status = h('div', { class: 'status' }, el.statusBtn, el.weight);
   const tool = (id, label, title, icon, on) => {
-    const b = h('button', { class: v2 ? 'tool' : 'pill-btn', id, type: 'button', 'aria-pressed': 'false', 'aria-label': label, title },
+    // (2.0 shows the label as its own tip above the button, so no second, native tooltip)
+    const b = h('button', { class: v2 ? 'tool' : 'pill-btn', id, type: 'button', 'aria-pressed': 'false', 'aria-label': label, title: v2 ? null : title },
       h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', html: icon }), v2 ? h('span', { class: 'lbl' }, label) : label);
     b.addEventListener('click', on);
     return b;
