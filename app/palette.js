@@ -65,7 +65,8 @@ function marked(h, label, query) {
 const SEARCH_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg>';
 
 // items: { id, label, group, detail?, keywords?, kbd?, icon?, disabled? (a reason), boost?, run() }
-export function createPalette({ h, items, recentKey = 'weft.palette.recent', store, toast, placeholder = 'Search everything', empty }) {
+// (dynamic(query), if given, returns items made from what was typed, shown first: a pasted share code, say)
+export function createPalette({ h, items, dynamic, recentKey = 'weft.palette.recent', store, toast, placeholder = 'Search everything', empty }) {
   let root = null, input = null, list = null, foot = null, shown = [], active = 0, back = null, all = [];
   const recentIds = () => (store?.get(recentKey, []) || []);
   const remember = (id) => { if (!store || !id) return; store.set(recentKey, [id, ...recentIds().filter((x) => x !== id)].slice(0, 6)); };
@@ -128,10 +129,11 @@ export function createPalette({ h, items, recentKey = 'weft.palette.recent', sto
       }
     } else {
       const hits = [];
+      for (const it of dynamic ? dynamic(q) : []) list.append(row(it, shown.length));
       all.forEach((it, k) => { const s = scoreItem(q, it); if (s > 0) hits.push([s - (it.disabled ? 2 : 0), k, it]); });
       hits.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
       for (const [, , it] of hits.slice(0, 80)) list.append(row(it, shown.length));
-      if (!hits.length) list.append(h('li', { class: 'qp-empty', role: 'presentation' }, empty ? empty(q) : `Nothing matches “${q}”.`));
+      if (!hits.length && !shown.length) list.append(h('li', { class: 'qp-empty', role: 'presentation' }, empty ? empty(q) : `Nothing matches “${q}”.`));
     }
     active = Math.min(active, Math.max(0, shown.length - 1));
     paintActive(true);

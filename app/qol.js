@@ -29,7 +29,7 @@ const STEP_TEXT = {
   object: ['Object', 'What you are making, and the parts that come with it'],
   form: ['Form', 'Silhouette, outline, size and walls'],
   surface: ['Surface', 'Texture or openwork'],
-  finish: ['Finish', 'Filament colours, multicolor, material and light'],
+  finish: ['Finish', 'Filament colours, multicolour, material and light'],
   export: ['Export', 'Print check, parts and files for your slicer'],
 };
 
@@ -104,6 +104,8 @@ export function initQol(api) {
     S({ id: 'act:new', label: 'New design', detail: 'Start again from the first piece in the collection', kbd: desktop ? `${MOD}+N` : null, icon: I.file, keywords: 'fresh start blank reset', run: () => act.newDesign() });
     S({ id: 'act:open', label: 'Open a design file…', detail: 'A .weft file saved from Weft Studio', kbd: `${MOD}+O`, icon: I.file, keywords: 'load import weft', run: openFile });
     S({ id: 'act:file', label: desktop ? 'Save design file…' : 'Download the design file', detail: where, kbd: `${MOD}+S`, icon: I.file, keywords: 'weft save export code', run: () => act.saveDesignFile() });
+    if (act.shareDesign) S({ id: 'act:share', label: 'Get a share code', detail: 'A short code that opens this design on any computer', icon: I.file, keywords: 'share send link friend cloud code', run: () => act.shareDesign() });
+    if (act.openShareCode) S({ id: 'act:open-share', label: 'Open a share code…', detail: 'Paste or type the code here, like 7K3M-9Q2X', icon: I.file, keywords: 'share code open link friend', run: () => setTimeout(() => palette.open(), 0) });
     S({ id: 'act:code', label: 'Copy design code', detail: 'Paste it into Weft anywhere to open the design again', icon: I.file, keywords: 'clipboard share json', run: () => act.copyCode() });
     S({ id: 'act:export', label: 'Export print files', detail: '3MF and STL files, ready for your slicer', kbd: `${MOD}+E`, icon: I.export, keywords: 'download stl 3mf print slicer', run: () => act.exportFiles() });
     if (act.sendToSlicer) S({ id: 'act:slicer', label: 'Open in slicer', detail: 'Bambu Studio, OrcaSlicer or PrusaSlicer', kbd: `${MOD}+Shift+E`, icon: I.export, keywords: 'bambu orca prusa', run: () => act.sendToSlicer() });
@@ -112,7 +114,7 @@ export function initQol(api) {
     S({ id: 'act:redo', label: 'Redo', detail: P ? 'Put the panel change back' : 'Put the change back', kbd: `${MOD}+Shift+Z`, icon: I.redo, run: () => act.travel(1) });
     S({ id: 'act:frame', label: 'Frame the piece', detail: 'Fit the piece in the view again', kbd: 'F', icon: I.act, keywords: 'zoom fit reset camera', run: () => { act.showView('studio'); act.frame(); } });
     S({ id: 'act:print-view', label: state.view === 'print' ? 'Back to the studio view' : 'Print check view', detail: state.view === 'print' ? 'The piece as it looks on the shelf' : 'The parts on the print bed, with overhangs marked', kbd: desktop ? (state.view === 'print' ? 'F1' : 'F2') : null, icon: I.act, keywords: 'bed plate overhang supports studio', run: () => act.printView(state.view !== 'print') });
-    S({ id: 'act:multicolor', label: state.multicolor ? 'Turn multicolor off' : 'Turn multicolor on', detail: 'Colour bands for an AMS, MMU or filament changes', kbd: `${MOD}+M`, icon: I.toggle, keywords: 'multicolour multi colour ams mmu bands', run: () => act.setMulticolor(!state.multicolor) });
+    S({ id: 'act:multicolor', label: state.multicolor ? 'Turn multicolour off' : 'Turn multicolour on', detail: 'Colour bands for an AMS, MMU or filament changes', kbd: `${MOD}+M`, icon: I.toggle, keywords: 'multicolour multi colour ams mmu bands', run: () => act.setMulticolor(!state.multicolor) });
     S({ id: 'act:theme', label: 'Switch light or dark', detail: 'The look of the app', icon: I.toggle, keywords: 'theme dark mode night', run: () => act.theme() });
     S({ id: 'act:ui', label: UI === 'v2' ? 'Switch to the classic design' : 'Switch to Weft 2.0', detail: 'Your design comes with you', icon: I.toggle, keywords: 'layout classic 1.x old new', run: () => act.switchUI() });
     S({ id: 'act:keys', label: 'Keyboard shortcuts', detail: 'Every key that does something', kbd: '?', icon: I.keys, keywords: 'help keys hotkeys', run: () => sheet.open() });
@@ -189,8 +191,15 @@ export function initQol(api) {
       ? [...out.panelActs, ...out.go, ...out.psteps, ...out.psaved, ...out.presets, ...out.ppats, ...out.studio, ...out.view, ...out.steps, ...out.recent, ...out.saved, ...out.objects, ...out.sil, ...out.pats, ...out.coll]
       : [...out.studio, ...out.view, ...out.go, ...out.steps, ...out.recent, ...out.saved, ...out.objects, ...out.sil, ...out.pats, ...out.coll, ...out.panelActs, ...out.psteps, ...out.psaved, ...out.presets, ...out.ppats];
   }
+  // a share code typed or pasted into the search opens straight away (a code has a digit or its dash, so
+  // an ordinary eight-letter word does not look like one)
+  const looksLikeCode = (q) => /^\s*[0-9a-z]{4}[-\s]?[0-9a-z]{4}\s*$/i.test(q) && (/[0-9]/.test(q) || /-/.test(q));
+  const dynamic = (q) => (act.openShareCode && looksLikeCode(q) ? [{
+    id: 'act:open-code', group: 'Share', icon: I.file, label: `Open share code ${act.formatCode(act.parseCode(q))}`,
+    detail: 'A design or panel someone shared with you', run: () => act.openShareCode(q),
+  }] : []);
   const palette = createPalette({
-    h, store, toast, items,
+    h, store, toast, items, dynamic,
     placeholder: 'Search objects, patterns, designs and actions',
     empty: (q) => `Nothing matches “${q}”. Try an object, a pattern or what you want to do, like “export” or “ribs”.`,
   });
@@ -214,7 +223,7 @@ export function initQol(api) {
       ['Export print files', K(MOD, 'E')],
       ...(desktop ? [['Open in your slicer', K(MOD, 'Shift', 'E')]] : []),
       ['Save a cover image', K(MOD, 'Shift', 'S')],
-      ['Multicolor', K(MOD, 'M')],
+      ['Multicolour', K(MOD, 'M')],
     ]],
     ['View', [
       ['Dimensions', K(MOD, 'D')],
@@ -297,6 +306,7 @@ export function initQol(api) {
   document.addEventListener('paste', (e) => {
     if (isTyping(e.target) || palette.isOpen) return;
     const t = (e.clipboardData?.getData('text/plain') || '').trim();
+    if (act.openShareCode && t.length <= 64 && !t.startsWith('{') && (looksLikeCode(t) || /^weft:\/\/open\//i.test(t))) { e.preventDefault(); act.openShareCode(t); return; }
     if (!t.startsWith('{')) return;
     try {
       const o = JSON.parse(t);

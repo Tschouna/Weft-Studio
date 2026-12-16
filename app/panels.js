@@ -59,7 +59,7 @@ const STEPS = [
 export function initPanels(api) {
   const {
     THREE, OrbitControls, RoomEnvironment, zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough, h, store, toast, saveFile, stl, sliderCtl, chipsCtl, switchCtl,
-    group, groupAct, FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh,
+    group, groupAct, FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, shareBox,
   } = api;
   const v2 = UI === 'v2';
   const root = document.getElementById('panels');
@@ -1273,6 +1273,8 @@ export function initPanels(api) {
           h('button', { class: 'btn', type: 'button', onclick: saveToDevice }, 'Save to my panels'),
           h('button', { class: 'btn', type: 'button', onclick: saveCover }, 'Save cover image'),
           h('button', { class: 'btn', type: 'button', onclick: () => copyText(JSON.stringify(P())) }, 'Copy design code'))),
+      shareBox ? group('Share', 'A short code that opens this panel on any computer, in the desktop app or the browser.',
+        shareBox('panel', () => ({ data: JSON.parse(JSON.stringify(P())), name: P().name }))) : null,
     ];
   }
 

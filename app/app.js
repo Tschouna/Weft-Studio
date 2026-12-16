@@ -6,6 +6,7 @@ import { generate, swatch, makeProfile, easeProfile, shapeProfile, makeSection, 
 import { BASE, OBJECTS, SILHOUETTES, COLLECTION, clone } from './presets.js';
 import { initPanels } from './panels.js';
 import { initQol } from './qol.js';
+import { shareDesign, openShare, formatCode, parseCode, ShareError } from './share.js';
 
 // ============================================================ catalogue
 const PATTERNS = {
@@ -2421,7 +2422,8 @@ function renderExport() {
   const aspect = h('div', { class: 'seg', role: 'group', 'aria-label': 'Image shape' },
     ...['4:3', '1:1'].map((a) => h('button', { type: 'button', 'aria-pressed': state.aspect === a, onclick: (e) => { state.aspect = a; e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === e.currentTarget)); } }, a)));
   const listing = h('textarea', { class: 'listing', id: 'listing', readonly: true, 'aria-label': 'Listing text' });
-  const code = h('input', { class: 'text', id: 'code-in', placeholder: 'Paste a design code', 'aria-label': 'Design code' });
+  const code = h('input', { class: 'text', id: 'code-in', style: 'flex:1 1 auto;width:auto;min-width:0', placeholder: 'Paste a design code or share code', 'aria-label': 'Design code or share code' });
+  code.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadCode(code.value); });
   pane.replaceChildren(
     group('Printability', null, h('ul', { class: 'checks', id: 'check-list' })),
     group('Printer', null, sel),
@@ -2448,6 +2450,8 @@ function renderExport() {
           ? h('button', { class: 'btn', type: 'button', onclick: saveDesignFile, title: 'Ctrl+S' }, 'Save design file…')
           : h('button', { class: 'btn', type: 'button', onclick: (e) => copyText(JSON.stringify(state.design), e.currentTarget) }, 'Copy design code')),
       h('div', { class: 'btn-row' }, code, h('button', { class: 'btn', type: 'button', style: 'flex:0 0 auto', onclick: () => loadCode(code.value) }, 'Load'))),
+    group('Share', 'A short code that opens this design on any computer, in the desktop app or the browser.',
+      shareBox('design', () => { const d = clone(state.design); return { data: { weft: 1, ...d }, name: d.name }; })),
   );
   renderChecks();
 }
@@ -2523,6 +2527,56 @@ function refreshListing() {
   ];
   ta.value = lines.filter((l) => l !== null).join('\n');
 }
+// ============================================================ share codes
+// A design or panel goes up once and anyone opens it with its 8-character code (see share.js). The same
+// design keeps its code for as long as the app is open, so asking twice does not store it twice.
+const shareCache = new Map();
+function shareBox(kind, get) {
+  const out = h('div', { class: 'share-out', hidden: true, 'aria-live': 'polite' });
+  const btn = h('button', { class: 'btn', type: 'button' }, 'Get a share code');
+  const show = (code) => {
+    const txt = formatCode(code);
+    out.replaceChildren(h('output', { class: 'share-code', 'aria-label': `Share code ${txt}` }, txt),
+      h('button', { class: 'btn', type: 'button', onclick: () => copyText(txt) }, 'Copy'));
+    out.hidden = false;
+  };
+  btn.addEventListener('click', async () => {
+    const { data, name } = get(), key = `${kind}:${JSON.stringify(data)}`;
+    let code = shareCache.get(key);
+    if (!code) {
+      btn.disabled = true; btn.textContent = 'Sharing…';
+      try { code = await shareDesign(kind, data, name, ENGINE_VERSION); shareCache.set(key, code); }
+      catch (e) { toast(e instanceof ShareError ? e.message : 'Sharing did not work. Try again.'); }
+      btn.disabled = false; btn.textContent = 'Get a share code';
+    }
+    if (code) { show(code); copyText(formatCode(code)); }
+  });
+  return h('div', { class: 'share' }, h('div', { class: 'btn-row' }, btn), out,
+    h('p', { class: 'note' }, 'Anyone with the code can open this in Weft Studio: paste it into the search (Ctrl+K) or anywhere in the app. A code cannot be changed or taken back, so share what you are happy to give away.'));
+}
+// Opens a share code: a studio design, or a panel in Panels.
+async function openShareCode(text) {
+  let s;
+  try { s = await openShare(text); }
+  catch (e) { toast(e instanceof ShareError ? e.message : 'Could not open that code. Try again.'); return false; }
+  if (!s) { toast(`No design has the code ${formatCode(parseCode(text))}. Check it and try again.`); return false; }
+  if (s.kind === 'panel') {
+    const pn = await getPanels();
+    if (!pn?.loadCode(JSON.stringify({ ...s.data, kind: 'panel' }))) { toast('That code holds a panel this version of Weft cannot open. Update the app and try again.'); return false; }
+    showView('panels');
+    toast(`Opened ${s.name || 'the panel'}`);
+    return true;
+  }
+  const d = { ...s.data };
+  delete d.weft;
+  if (!d.form || !d.surface || !OBJECTS[d.object]) { toast('That code holds a design this version of Weft cannot open. Update the app and try again.'); return false; }
+  openDesign(d);
+  toast(`Opened ${d.name}`);
+  return true;
+}
+// (Panels is built when it is first needed)
+const getPanels = async () => panels;
+
 async function copyText(text, el) {
   try { await navigator.clipboard.writeText(text); toast('Copied'); }
   catch {
@@ -3303,6 +3357,9 @@ function saveDesignFile() {
   return saveFile(`${slug(d.name)}.weft`, new Blob([JSON.stringify({ weft: 1, ...d }, null, 2)], { type: 'application/json' }));
 }
 function loadCode(text) {
+  // a share code (not a design written out in full) is fetched first
+  const t = String(text || '').trim();
+  if (!t.startsWith('{') && parseCode(t)) { openShareCode(t); return; }
   if (panels?.loadCode(text)) { showView('panels'); toast('Panel loaded'); return; }
   try {
     const d = JSON.parse(text.trim());
@@ -3656,6 +3713,7 @@ if (desktop) {
     switch (action) {
       case 'new': newDesign(); break;
       case 'palette': qol?.palette.open(); break;
+      case 'open-share': if (arg) openShareCode(typeof arg === 'string' ? arg : arg.code || ''); else qol?.palette.open(); break;
       case 'shortcuts': qol?.shortcuts.open(); break;
       case 'open': desktop.openDesign(); break;
       case 'load-design': loadCode(arg.text); break;
@@ -3709,7 +3767,7 @@ renderSaved();
 renderRecent();
 panels = initPanels({
   THREE, OrbitControls, RoomEnvironment, zipSync, strToU8, Zip, ZipDeflate, ZipPassThrough, h, store, toast, saveFile, stl, sliderCtl, chipsCtl, switchCtl, group, groupAct,
-  FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo, clearStarts,
+  FILAMENTS, MATERIALS, PRINTERS, UI, desktop, slug, clamp, copyText, bedMesh, syncUndo, clearStarts, shareBox,
   getPrinter: () => state.printer,
   setPrinter: (v) => { state.printer = v; store.set('weft.printer', v); if (state.tab === 'export') renderExport(); },
 });
@@ -3737,6 +3795,8 @@ qol = initQol({
     printView: (on) => { showView('studio'); $(on ? '#view-print' : '#view-studio').click(); },
     setMulticolor, theme: () => $('#theme').click(), switchUI,
     setCollectionQuery,
+    openShareCode, parseCode, formatCode,
+    shareDesign: () => { showView('studio'); setTab('export'); setTimeout(() => $('#pane-export .share .btn')?.click(), 0); },
   },
 });
 store.set('weft.boot', 'ok');
