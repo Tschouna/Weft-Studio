@@ -37,8 +37,12 @@ cares about, and how a change gets from here to the installed app.
 | `app/panel.js` | Panels geometry: outlines, the panel patterns, moss tray landscapes (`MOSS_PATTERNS`), tile planning (`planPanel`), the tile mesher (`meshBody`), print checks (`panelChecks`), huge pieces (`HUGE_MAX`). |
 | `app/panels.js` | Panels UI: panes, starting panels (`PANEL_PRESETS`), swatches, its own three.js view, export (tiles, maps, row-batched downloads for big pieces). |
 | `app/panel-worker.js` | Runs panel builds off the main thread. |
+| `app/qol.js` | Getting round quickly: builds the search palette's contents, the shortcut list (`?`), the keys that work in both builds (1–5, F, Ctrl+Y, and in the browser Ctrl+K, S, E, D, M, O), and opening a design by dropping or pasting it. `app.js` hands it what it needs through `initQol({...})`; it builds no geometry. |
+| `app/palette.js` | The search palette itself (`createPalette`): the box, fuzzy matching, groups, recent picks, keyboard handling. Knows nothing about Weft. |
+| `app/qol.css` | Styles for the palette, the shortcut list and the other `qol.js` parts, on the 2.0 design tokens. Linked from both layouts and copied by the browser build. |
+| `app/share.js` | Share codes: `shareDesign` stores a studio design or a panel and returns an 8-character code (shown as XXXX-XXXX); `openShare` fetches one. The service is the Supabase project `edwoyurpgqqqxdamlujg`; two database functions, `share_create` and `share_get`, are the only way in (the table behind them cannot be read, listed or changed from outside), and the key in the file is a publishable key allowed nothing else. A code cannot be changed or deleted from the app. |
 | `app/dem.js`, `app/swisstopo.js` | Elevation files and the swisstopo terrain download. |
-| `app/index.html`, `app/classic.html` | The 2.0 layout and the older 1.x layout. Each carries its own CSS: style changes usually go in both. |
+| `app/index.html`, `app/classic.html` | The 2.0 layout and the older 1.x layout. Each carries its own CSS: style changes usually go in both. Each also carries the desktop app's Content-Security-Policy (in the `desktop` block, which the browser build leaves out). |
 | `electron/` | The desktop shell (`main.js`) and the bridge to the page (`preload.js`): file dialogs, slicer hand-off, menus, updates. |
 | `scripts/` | `vendor.mjs` copies three.js and fflate into `app/vendor` for offline use; `build-web.mjs` writes the browser build to `web/` (CDN libraries); `set-repo.mjs` points updates at a repository. |
 | `test/` | `engine.mjs` and `panel.mjs` (the checks `npm test` runs), `smoke.cjs` (drives the desktop app), `ui-*.cjs` and `gallery.cjs` (browser build checks and screenshots). |
@@ -97,3 +101,16 @@ The browser build (`npm run web`) was published as a web page by hand; it is not
   so call `invalidate()` after changing the scene.
 - **Big panels:** huge pieces (up to 8 m) export in parts of whole rows through a streaming zip; keep any
   new export work streaming, one tile at a time.
+- **Nothing redraws by itself.** The studio and Panels views draw only when told to: after changing
+  anything in a scene (a mesh, a material, a light, the camera from code), call `invalidate()` (each view
+  has its own), or the change does not show until something else moves.
+- **Old meshes are freed after the next frame.** In the studio, take a piece off the stage with
+  `retire()` (in `app.js`), not by disposing it straight away: the new piece takes over its shader
+  programs first, so builds do not recompile shaders. Disposing early brings the stall back.
+- **`panels` is null until `ensurePanels()`.** Panels (its code, its WebGL view and its worker) loads the
+  first time it is opened. In `app.js` check `panels` before using it, or go through
+  `ensurePanels().then((p) => …)` when the user asked for something in Panels; in `qol.js` use `pnl()` and
+  `act.withPanels`.
+- **New outside hosts need the CSP.** Any new host the app talks to (like the share service or swisstopo)
+  must be added to the Content-Security-Policy in `app/index.html`, `app/classic.html` AND
+  `electron/main.js`, or the desktop app blocks it while the browser build works.

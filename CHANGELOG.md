@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.0.0
+
+A new look, quicker ways round the app, and share codes.
+
+- **A calmer, cleaner look.** The 2.0 layout is redrawn on one typeface (Instrument Sans, with figures that line up), one accent colour and quieter controls, with the same care in light and dark. The badges, step numbers and capital labels are gone; the dock under the piece is icons with a name on each. The drag points are a small white dot in a ring, and the pattern swatches in the studio and in Panels are drawn the same way, lit from the top left, with openwork showing a darker ground behind. The Collection, the Print guide and Panels use the same parts.
+- **Search everything (Ctrl+K).** One search box reaches every object, pattern, silhouette, Collection piece, saved and recent design, starting panel, panel pattern, step and action. Open it with Ctrl+K or the search button in the top bar. Things that do not apply say why, for example Wicker on a planter.
+- **Shortcut list (?).** Press ? to see every key that does something. The number keys 1 to 5 go to the steps of the studio or of Panels, F frames the piece, and Ctrl+Y redoes. In the browser, Ctrl+S, E, D, M and O and Ctrl+Shift+S do what they do in the desktop app. Ctrl+Z now also works while a slider has focus.
+- **Back where you left off.** The design that was open, its step, and whether the studio or Panels was in front come back the next time you start. If a start does not finish, Weft starts fresh and keeps the design under Recently opened.
+- **Collection search and Recently opened.** The Collection has a search box (press / to jump to it) and a Recently opened row with the designs you had open, as you left them.
+- **Slider resets.** Once you move a slider, a reset button shows beside it; it, or a double-click on the slider's name, puts the value back where the design started.
+- **Saving updates the same design.** Saving again updates the entry in My designs instead of adding a new one. **Duplicate as a variant** keeps this version and carries on with a numbered copy. My designs keeps 40 designs, with smaller pictures. Saving a panel under the same name updates it too.
+- **Undo for deletes.** Removing a saved design or a saved panel offers Undo. So does a build that fails, and New design is one step to undo.
+- **Drop or paste to open.** Drop a .weft file anywhere on the window, or paste a design code, to open it. Open a design file now works in the browser too.
+- **Share codes.** Export → Share → **Get a share code** gives a short code like 7K3M-9Q2X for the design or panel on screen, and copies it. To open one, paste it anywhere in the app or into the search (Ctrl+K), type it into the design code box in Export, or click a weft://open link. Anyone with the code can open the design, so share only what you are happy to give away; a code cannot be changed or taken back.
+- **Quicker.** The first design shows as a quick draft while the full build runs, and Panels loads the first time you open it rather than at start-up. Sliders stay smooth while you drag: a new build no longer sets up the graphics again, and the old piece is cleared only once the new one is drawn. When nothing moves, the views stop drawing altogether, instead of 60 frames a second, and they rest while the window is hidden. Pattern swatches are drawn as they come into sight.
+- **Desktop app:**
+  - The window opens where and how big you left it (if that screen is still there).
+  - Only one copy runs: opening a .weft file or a weft:// link while Weft is open brings it to the open window.
+  - File → **Open Recent** lists the design files you opened lately.
+  - The title says **Edited** when the design has changes you have not saved, and closing the window or restarting for an update asks whether to save them first.
+  - Updates download quietly in the background. Once one is in, Weft says so and offers **Restart to update**; otherwise it installs when you close the app.
+  - weft://open links open a share code straight in the app.
+  - **Search Everything** is in the View menu on Ctrl+K, and **Keyboard Shortcuts** in Help. **Size reference** moves to **Ctrl+Shift+R**.
+
 ## 2.13.0
 
 - **Huge pieces, for a whole wall.** Panels → Shape → Size → **Huge piece** lets a panel run to 8 m either way, so a 6 × 2.5 m wall piece is one design. Sizes go in metres, with quick picks from 2 × 1.2 m to 8 × 3 m (and 2.5 × 6 m standing up).

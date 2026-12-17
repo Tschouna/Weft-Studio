@@ -14,6 +14,9 @@ Every piece is built as a watertight mesh, oriented for printing, with overhangs
 ## Using the app
 
 - **Studio and Panels:** the top bar switches between the studio (one piece at a time) and Panels (a wall panel sliced into tiles). Each keeps its own design and undo history.
+- **Search everything:** press **Ctrl+K** (or the search button in the top bar) to find any object, pattern, design, starting panel, step or action by name.
+- **Shortcut list:** press **?** to see every key that does something.
+- **Share codes:** **Export → Share → Get a share code** gives a short code, like `7K3M-9Q2X`, for the design or panel on screen. Paste a code anywhere in the app, or into the search, to open it, in the desktop app or the browser. Anyone with the code can open the design, and a code cannot be taken back.
 - **Two designs:**
   - Weft 2.0 is the default.
   - The 1.x layout is still there: click **Classic** in the top bar, or use **View → Design**.
@@ -30,10 +33,13 @@ Every piece is built as a watertight mesh, oriented for printing, with overhangs
   |---|---|
   | Ctrl+R | Shuffle |
   | Ctrl+1 / 2 / 3 | Shuffle only the shape, surface or colours |
-  | Ctrl+M | Multicolor on or off |
+  | Ctrl+M | Multicolour on or off |
+  | Ctrl+K | Search everything |
+  | ? | The list of shortcuts |
+  | 1 to 5 | The steps of the studio or of Panels |
   | Ctrl+P | Panels |
   | Ctrl+D | Dimensions |
-  | Ctrl+K | Size reference |
+  | Ctrl+Shift+R | Size reference |
   | F | Frame the piece |
   | F1 / F2 | Studio / Print check |
   | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
