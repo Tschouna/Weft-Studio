@@ -34,7 +34,7 @@ export const formatCode = (code) => String(code).toUpperCase().replace(/^(.{4})(
 // or a sentence with the code in it. Returns the 8 characters, or null.
 export function parseCode(text) {
   const s = String(text || '').trim();
-  const m = s.match(/([0-9A-Za-z]{4})[-\s]?([0-9A-Za-z]{4})(?![0-9A-Za-z])(?!.*[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4})/s);
+  const m = s.match(/(?<![0-9A-Za-z])([0-9A-Za-z]{4})[-\s]?([0-9A-Za-z]{4})(?![0-9A-Za-z])(?!.*[0-9A-Za-z]{4}[-\s]?[0-9A-Za-z]{4})/s);
   return m ? (m[1] + m[2]).toLowerCase() : null;
 }
 

@@ -183,10 +183,10 @@ async function askToSave(reason = 'close') {
     buttons: ['Save…', 'Don’t Save', 'Cancel'],
     defaultId: 0, cancelId: 2, noLink: true,
     title: 'Unsaved changes',
-    message: `Save the changes to ${designName()}?`,
+    message: reason === 'update' ? `Save ${designName()} to a design file before restarting?` : `Save ${designName()} to a design file before closing?`,
     detail: reason === 'update'
-      ? 'Weft Studio restarts to finish the update. Changes you have not saved are lost.'
-      : 'Changes you have not saved are lost when Weft Studio closes.',
+      ? 'Weft Studio restarts to finish the update. Your changes stay in Weft Studio, but not in a design file.'
+      : 'Your changes stay in Weft Studio, but not in a design file.',
   });
   return ['save', 'discard', 'cancel'][response] || 'cancel';
 }
@@ -297,7 +297,8 @@ handle('save-file', async (_e, { filename, data }) => {
 handle('open-in-slicer', async (_e, { filename, data }) => {
   const dir = path.join(exportDir(), 'Sent to slicer');
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, safeName(filename, 'weft.3mf'));
+  // (always a .3mf, whatever name the page sends, so only a slicer can open it)
+  const file = path.join(dir, `${safeName(filename, 'weft').replace(/\.[^.]*$/, '') || 'weft'}.3mf`);
   fs.writeFileSync(file, Buffer.from(data));
   const err = await shell.openPath(file);
   return err ? { path: file, error: err } : { path: file };
@@ -368,7 +369,7 @@ function buildMenu() {
         { label: 'Shuffle Surface', accelerator: 'CmdOrCtrl+2', click: () => send('shuffle', 'surface') },
         { label: 'Shuffle Colours', accelerator: 'CmdOrCtrl+3', click: () => send('shuffle', 'colour') },
         { type: 'separator' },
-        { label: 'Toggle Multicolor', accelerator: 'CmdOrCtrl+M', click: () => send('multicolor') },
+        { label: 'Toggle Multicolour', accelerator: 'CmdOrCtrl+M', click: () => send('multicolor') },
       ],
     },
     {
@@ -494,7 +495,7 @@ async function installUpdate(saved) {
 // ---------------------------------------------------------------- security
 // Nothing but the studio loads in the app: links to the web open in the browser, other windows, webviews
 // and device permissions are refused (copying to the clipboard is allowed).
-const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'clipboard-read', 'fullscreen']);
+const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (e) => e.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {

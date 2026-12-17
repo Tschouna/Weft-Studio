@@ -1282,7 +1282,12 @@ export function initPanels(api) {
           h('button', { class: 'btn', type: 'button', onclick: saveCover }, 'Save cover image'),
           h('button', { class: 'btn', type: 'button', onclick: () => copyText(JSON.stringify(P())) }, 'Copy design code'))),
       shareBox ? group('Share', 'A short code that opens this panel on any computer, in the desktop app or the browser.',
-        shareBox('panel', () => ({ data: JSON.parse(JSON.stringify(P())), name: P().name }))) : null,
+        shareBox('panel', () => ({ data: JSON.parse(JSON.stringify(P())), name: P().name })),
+        PANEL_PATTERNS[P().pattern]?.image || PANEL_PATTERNS[P().pattern]?.terrain
+          ? h('p', { class: 'note' }, PANEL_PATTERNS[P().pattern].image
+            ? 'Your picture is not in the code: whoever opens it picks a picture of their own under Pattern.'
+            : 'The elevation model is not in the code: whoever opens it loads the terrain again under Pattern.')
+          : null) : null,
     ];
   }
 

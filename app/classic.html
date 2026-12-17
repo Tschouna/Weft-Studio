@@ -349,7 +349,7 @@ html.desktop ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fa
 html.desktop ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
 html.desktop ::-webkit-scrollbar-track { background: transparent; }
 .toast.has-act { display: flex; align-items: center; gap: 14px; }
-.toast.has-act.show { pointer-events: auto; }
+.toast.show { pointer-events: auto; }
 .toast-act { flex: none; border: 1px solid color-mix(in srgb, var(--paper) 45%, transparent); background: transparent; color: var(--paper); border-radius: 7px; height: 28px; padding: 0 10px; font-size: 13px; font-weight: 600; }
 .toast-act:hover { background: color-mix(in srgb, var(--paper) 14%, transparent); }
 .boot-error { position: absolute; inset: auto 18px 70px 18px; z-index: 3; background: var(--raised); border: 1px solid var(--bad); color: var(--ink); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; }
@@ -565,7 +565,7 @@ html.desktop ::-webkit-scrollbar-track { background: transparent; }
       </div>
     </div>
   </section>
-  <footer class="foot"><div class="wrap"><span>Weft studio. Geometry is generated in your browser; nothing is uploaded.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div></footer>
+  <footer class="foot"><div class="wrap"><span>Weft studio. Geometry is made on your device. Nothing is uploaded unless you ask for a share code.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div></footer>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>

@@ -280,7 +280,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { border-color: var(--ac
 .switch input:checked + i { background: var(--accent); }
 .switch input:checked + i::after { transform: translateX(12px); }
 .switch input:disabled + i { opacity: 0.45; }
-.switch input:focus-visible + i { box-shadow: var(--focus); }
+.switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* object tiles */
 .objects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
@@ -313,8 +313,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { border-color: var(--ac
 .sw { width: 24px; height: 24px; border-radius: 50%; border: 0; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); background: var(--c); padding: 0; position: relative; transition: transform 0.12s; }
 .sw:hover { transform: scale(1.1); }
 .sw[aria-pressed="true"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--accent); }
-.sw:focus-visible { outline: none; }
-.sw:focus-visible::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; box-shadow: var(--focus); }
+.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
 /* the picker for your own colour: a ring of hues round the current one */
 .swatches input[type="color"] { -webkit-appearance: none; appearance: none; width: 24px !important; height: 24px !important; padding: 3px !important; border: 0 !important; border-radius: 50%; cursor: pointer; background: conic-gradient(#e5484d, #f5a524, #e7d84a, #46a758, #3e9bd6, #6e56cf, #d6409f, #e5484d) !important; }
 .swatches input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
@@ -527,7 +526,7 @@ body:has(.toast.show) .hint { opacity: 0 !important; }
 body[data-view="collection"] .toast, body[data-view="guide"] .toast { left: 50%; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.has-act { gap: 12px; padding-right: 6px; }
-.toast.has-act.show { pointer-events: auto; }
+.toast.show { pointer-events: auto; }
 .toast-act { flex: none; border: 0; background: color-mix(in srgb, var(--on-ink) 14%, transparent); color: var(--on-ink); border-radius: var(--r-sm); height: var(--h-xs); padding: 0 10px; font-size: var(--t-sm); font-weight: 600; }
 .toast-act:hover { background: color-mix(in srgb, var(--on-ink) 24%, transparent); }
 .boot-error { position: absolute; inset: auto 16px 72px 16px; z-index: 3; background: var(--raised); border: 1px solid var(--bad); color: var(--ink); border-radius: var(--r-lg); padding: 12px 14px; font-size: var(--t); box-shadow: var(--shadow); }
@@ -763,7 +762,7 @@ html.desktop ::-webkit-scrollbar-track, .panes::-webkit-scrollbar-track, .view-p
         <p>Designs you save from the Export step stay on this device.</p>
       </div>
       <div class="grid" id="saved-grid"></div>
-      <div class="foot"><span>Weft Studio. Geometry is generated on your device; nothing is uploaded.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div>
+      <div class="foot"><span>Weft Studio. Geometry is made on your device. Nothing is uploaded unless you ask for a share code.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div>
     </div>
   </section>
 
@@ -855,7 +854,7 @@ html.desktop ::-webkit-scrollbar-track, .panes::-webkit-scrollbar-track, .view-p
           </ul>
         </article>
       </div>
-      <div class="foot"><span>Weft Studio. Geometry is generated on your device; nothing is uploaded.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div>
+      <div class="foot"><span>Weft Studio. Geometry is made on your device. Nothing is uploaded unless you ask for a share code.</span><span class="mono">mm · PLA 1.24 g/cm³</span></div>
     </div>
   </section>
 </main>

@@ -275,15 +275,32 @@ let toastTimer = 0;
 const desktop = window.weftDesktop || null;
 // Which design this page is: 'v2' (Weft 2.0) or 'classic' (the 1.x layout, kept so it can be switched back).
 const UI = document.querySelector('meta[name="weft-ui"]')?.content || 'classic';
+// A toast stays up long enough to read (longer for longer messages, at least 10 s when it offers Undo or
+// another action), and does not go while the pointer is over it or it has keyboard focus.
+let toastHeld = false, toastLeft = 0;
+const hideToast = () => $('#toast').classList.remove('show');
 function toast(msg, action) {
   const t = $('#toast');
+  if (!t.dataset.held) {
+    t.dataset.held = '1';
+    const hold = () => { toastHeld = true; clearTimeout(toastTimer); };
+    const free = () => {
+      if (t.matches(':hover') || t.contains(document.activeElement)) return;
+      toastHeld = false; clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, toastLeft);
+    };
+    t.addEventListener('pointerenter', hold); t.addEventListener('focusin', hold);
+    t.addEventListener('pointerleave', free); t.addEventListener('focusout', () => setTimeout(free, 0));
+  }
   t.replaceChildren(msg);
   // (the toast goes first, so an action can show a toast of its own)
-  if (action) t.append(h('button', { class: 'toast-act', type: 'button', onclick: () => { t.classList.remove('show'); clearTimeout(toastTimer); action.run(); } }, action.label));
+  if (action) t.append(h('button', { class: 'toast-act', type: 'button', onclick: () => { t.classList.remove('show'); clearTimeout(toastTimer); toastHeld = false; action.run(); } }, action.label));
   t.classList.toggle('has-act', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2600);
+  const read = Math.max(2600, Math.min(9000, 1000 + String(t.textContent).length * 60));
+  const ms = action ? Math.max(10000, read) : read;
+  toastLeft = Math.min(ms, 3000);
+  if (!toastHeld) toastTimer = setTimeout(hideToast, ms);
 }
 function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
@@ -2651,7 +2668,7 @@ function shareBox(kind, get) {
     if (code) { show(code); copyText(formatCode(code)); }
   });
   return h('div', { class: 'share' }, h('div', { class: 'btn-row' }, btn), out,
-    h('p', { class: 'note' }, 'Anyone with the code can open this in Weft Studio: paste it into the search (Ctrl+K) or anywhere in the app. A code cannot be changed or taken back, so share what you are happy to give away.'));
+    h('p', { class: 'note' }, `Anyone with the code can open this in Weft Studio: paste it into the search (${/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl+K'}) or anywhere in the app. A code cannot be changed or taken back, so share what you are happy to give away.`));
 }
 // Opens a share code: a studio design, or a panel in Panels.
 async function openShareCode(text) {
@@ -2668,7 +2685,7 @@ async function openShareCode(text) {
   }
   const d = { ...s.data };
   delete d.weft;
-  if (!d.form || !d.surface || !OBJECTS[d.object]) { toast('That code holds a design this version of Weft cannot open. Update the app and try again.'); return false; }
+  if (!openable(d)) { toast('That code holds a design this version of Weft cannot open. Update the app and try again.'); return false; }
   openDesign(d);
   toast(`Opened ${d.name}`);
   return true;
@@ -3177,13 +3194,19 @@ function watchThumb(card, d, img, first = false) {
 }
 setTimeout(() => thumbDB.prune(), 8000);
 
+// A design this version of Weft can open: a known object and pattern, with its form and finish. One made
+// by a newer Weft may use a pattern this one does not have; it is refused (or left out of a list), not opened.
+function openable(d) {
+  return !!(d && typeof d === 'object' && OBJECTS[d.object] && PATTERNS[d.surface?.pattern] && d.form && d.finish);
+}
+const NEWER_DESIGN = 'That design was made with a newer version of Weft Studio. Update the app and try again.';
 function designCard(d, onOpen, thumb) {
-  const img = h('img', { alt: `${d.name}, ${OBJECTS[d.object].label.toLowerCase()}`, hidden: !thumb });
+  const O = OBJECTS[d.object], P = PATTERNS[d.surface?.pattern];
+  const img = h('img', { alt: `${d.name}, ${(O?.label || 'design').toLowerCase()}`, hidden: !thumb });
   if (thumb) img.src = thumb;
-  const P = PATTERNS[d.surface.pattern];
   const card = h('button', { class: 'card', type: 'button', onclick: onOpen },
     h('div', { class: 'thumb' }, thumb ? null : h('span', { class: 'ph' }, 'Rendering…'), img),
-    h('div', { class: 'meta' }, h('b', {}, d.name), h('span', {}, `${OBJECTS[d.object].label} · ${d.surface.pattern === 'smooth' ? 'Smooth' : `${P.label} ${d.surface.mode === 'cut' ? 'openwork' : 'relief'}`}`),
+    h('div', { class: 'meta' }, h('b', {}, d.name), h('span', {}, `${O?.label || 'Design'} · ${d.surface?.pattern === 'smooth' ? 'Smooth' : `${P?.label || 'Pattern'} ${d.surface?.mode === 'cut' ? 'openwork' : 'relief'}`}`),
       h('small', {}, `Ø ${Math.round(d.form.diameter)} × ${Math.round(d.form.height)} mm`)));
   return { card, img };
 }
@@ -3294,9 +3317,11 @@ function renderCollection() {
   applyCollection();
 }
 const CROSS_SVG = '<path d="M5 5l10 10M15 5L5 15"/>';
+// (designs this version cannot open stay stored, out of sight, for when the app is updated)
+const savedDesigns = () => store.get('weft.saved', []).filter((s) => s && openable(s.design));
 function renderSaved() {
   const grid = $('#saved-grid');
-  const saved = store.get('weft.saved', []);
+  const saved = savedDesigns();
   if (!saved.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'Nothing saved yet. Use “Save to my designs” in the Export step, or “Duplicate as a variant” to keep a version and carry on with a copy.')); return; }
   grid.replaceChildren(...saved.map((s) => {
     const { card, img } = designCard(s.design, () => openDesign(s.design, { savedId: s.id }), s.thumb);
@@ -3367,7 +3392,7 @@ function saveDesign({ quiet = false } = {}) {
 function duplicateDesign() {
   const was = state.design.name;
   if (!saveDesign({ quiet: true })) return;
-  const names = new Set(store.get('weft.saved', []).map((x) => x.design.name));
+  const names = new Set(store.get('weft.saved', []).map((x) => x?.design?.name));
   const stem = was.replace(/\s+\d+$/, '');
   let n = 2;
   while (names.has(`${stem} ${n}`)) n++;
@@ -3412,7 +3437,7 @@ function pushRecent(d) {
   list.unshift({ design: clone(d), at: Date.now() });
   store.set('weft.recent', list.slice(0, RECENT_MAX));
 }
-const recentDesigns = () => store.get('weft.recent', []).filter((r) => r?.design && OBJECTS[r.design.object] && r.design.form && r.design.surface);
+const recentDesigns = () => store.get('weft.recent', []).filter((r) => openable(r?.design));
 function renderRecent() {
   const page = $('#collection-filters');
   if (!page) return;
@@ -3444,7 +3469,7 @@ function renderRecent() {
 function restoreSession() {
   const cur = store.get('weft.current', null);
   const d = cur?.design;
-  if (!d || !OBJECTS[d.object] || !d.form || !d.surface || !d.finish) return false;
+  if (!openable(d)) return false;
   if (store.get('weft.boot', 'ok') === 'pending') {
     pushRecent(d);
     store.set('weft.current', null);
@@ -3477,13 +3502,14 @@ function loadCode(text) {
     ensurePanels().then((p) => { if (p?.loadCode(text)) { showView('panels'); toast('Panel loaded'); } });
     return;
   }
+  const d = code && typeof code === 'object' ? code : null;
+  if (d) delete d.weft;
+  if (!d || !d.form || !d.surface) { toast('That code is not a Weft design. Copy it again from the Export step.'); return; }
+  if (!openable(d)) { toast(NEWER_DESIGN); return; }
   try {
-    const d = JSON.parse(text.trim());
-    if (d) delete d.weft;
-    if (!d || !d.form || !d.surface || !OBJECTS[d.object]) throw new Error('shape');
     openDesign(d);
     toast(`Loaded ${d.name}`);
-  } catch { toast('That code is not a Weft design. Copy it again from the Export step.'); }
+  } catch (e) { console.error(e); toast('That design could not be opened. Copy it again from the Export step.'); }
 }
 
 // ============================================================ shuffle
@@ -3828,9 +3854,9 @@ if (desktop) {
   desktop.onMenu((action, arg) => {
     switch (action) {
       case 'new': newDesign(); break;
-      case 'palette': qol?.palette.open(); break;
+      case 'palette': qol?.shortcuts.close(); qol?.palette.toggle(); break;
       case 'open-share': if (arg) openShareCode(typeof arg === 'string' ? arg : arg.code || ''); else qol?.palette.open(); break;
-      case 'shortcuts': qol?.shortcuts.open(); break;
+      case 'shortcuts': qol?.palette.close(); qol?.shortcuts.toggle(); break;
       case 'open': desktop.openDesign(); break;
       case 'load-design': loadCode(arg.text); break;
       case 'save': saveDesignFile(); break;
@@ -3869,7 +3895,7 @@ const STEP_IDS = ['object', 'form', 'surface', 'finish', 'export'];
 try {
   const carry = JSON.parse(sessionStorage.getItem('weft.carry') || 'null');
   sessionStorage.removeItem('weft.carry');
-  if (carry && carry.design && OBJECTS[carry.design.object]) {
+  if (carry && openable(carry.design)) {
     state.design = carry.design;
     state.savedId = carry.savedId || null;
     history.stack = [JSON.stringify(state.design)]; history.at = 0;
@@ -3891,9 +3917,8 @@ refreshAccent();
 renderShuffleMenu();
 renderAll();
 syncToggles();
-renderCollection();
-renderSaved();
-renderRecent();
+// (a design stored by a newer or broken copy of Weft must never stop the app starting)
+for (const fn of [renderCollection, renderSaved, renderRecent]) { try { fn(); } catch (e) { console.error(e); } }
 resize();
 if (state.tab !== 'object') setTab(state.tab);
 if (UI === 'v2' && location.hash) showView(location.hash.slice(1), true);
@@ -3911,7 +3936,7 @@ qol = initQol({
   OBJECTS, PATTERNS, SILHOUETTES, COLLECTION, ICONS, STEP_IDS,
   state, history, panelsFocused,
   get panels() { return panels; },
-  hasLight: (k) => hasLight(k), isFacet, watertight: (k) => !!OBJECTS[k].watertight, recentDesigns, savedDesigns: () => store.get('weft.saved', []),
+  hasLight: (k) => hasLight(k), isFacet, watertight: (k) => !!OBJECTS[k].watertight, recentDesigns, savedDesigns,
   act: {
     withPanels: (fn) => ensurePanels().then((p) => p && fn(p)),
     switchObject: (k) => { showView('studio'); setTab('object'); switchObject(k); },

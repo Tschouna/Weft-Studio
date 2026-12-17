@@ -82,7 +82,7 @@ html.qp-on { overflow: hidden; }
 .qs-sec dt, .qs-sec dd { padding: 6px 0; border-bottom: 1px solid var(--q-line); min-height: 35px; display: flex; align-items: center; }
 .qs-sec dt { font-size: 13px; line-height: 1.3; color: var(--q-ink-2); padding-right: 12px; }
 .qs-sec dd { margin: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
-.qs-plus, .qs-or { font-size: 11px; color: var(--q-faint); }
+.qs-plus, .qs-or { font-size: 11px; color: var(--q-muted); }
 .qs-or { margin: 0 3px; }
 .qs-foot { padding: 11px 20px; border-top: 1px solid var(--q-line); font-size: 12px; color: var(--q-muted); }
 .qs-foot span { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -93,7 +93,7 @@ html.qp-on { overflow: hidden; }
 
 /* ---------- sliders: back to where the design started */
 .ctl-end { display: inline-flex; align-items: center; gap: 2px; justify-self: end; min-width: 0; }
-.ctl-reset { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--q-faint); cursor: pointer; flex: none; }
+.ctl-reset { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--q-muted); cursor: pointer; flex: none; }
 .ctl-reset:hover { color: var(--q-ink); background: var(--q-sunken); }
 .ctl-reset svg { width: 14px; height: 14px; }
 .ctl label[title] { cursor: default; }

@@ -283,7 +283,7 @@ export function initQol(api) {
     let boxEl = null;
     function show() { if (!root) boxEl = build(); back = document.activeElement; root.hidden = false; document.documentElement.classList.add('qp-on'); boxEl.focus(); }
     function hide() { if (!root || root.hidden) return; root.hidden = true; document.documentElement.classList.remove('qp-on'); if (back && document.contains(back)) back.focus?.({ preventScroll: true }); back = null; }
-    return { open: show, close: hide, get isOpen() { return !!root && !root.hidden; } };
+    return { open: show, close: hide, toggle: () => (root && !root.hidden ? hide() : show()), get isOpen() { return !!root && !root.hidden; } };
   })();
 
   // ---------------------------------------------------------------- opening a design from a file, a drop or a paste

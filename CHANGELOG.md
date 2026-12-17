@@ -13,15 +13,19 @@ A new look, quicker ways round the app, and share codes.
 - **Saving updates the same design.** Saving again updates the entry in My designs instead of adding a new one. **Duplicate as a variant** keeps this version and carries on with a numbered copy. My designs keeps 40 designs, with smaller pictures. Saving a panel under the same name updates it too.
 - **Undo for deletes.** Removing a saved design or a saved panel offers Undo. So does a build that fails, and New design is one step to undo.
 - **Drop or paste to open.** Drop a .weft file anywhere on the window, or paste a design code, to open it. Open a design file now works in the browser too.
-- **Share codes.** Export → Share → **Get a share code** gives a short code like 7K3M-9Q2X for the design or panel on screen, and copies it. To open one, paste it anywhere in the app or into the search (Ctrl+K), type it into the design code box in Export, or click a weft://open link. Anyone with the code can open the design, so share only what you are happy to give away; a code cannot be changed or taken back.
+- **Share codes.** Export → Share → **Get a share code** gives a short code like 7K3M-9Q2X for the design or panel on screen, and copies it. To open one, paste it anywhere in the app or into the search (Ctrl+K), type it into the design code box in Export, or click a weft://open link. Anyone with the code can open the design, so share only what you are happy to give away; a code cannot be changed or taken back. A panel's own picture or elevation model is not in its code: whoever opens it adds their own under Pattern. Nothing else leaves your computer: designs are still made on your device.
+- **Messages you can read.** The messages at the bottom of the window stay up longer when there is more to read, at least 10 seconds when they offer Undo, and for as long as the pointer is over them.
+- **Safer opening.** A design made with a newer version of Weft Studio (with a pattern this one does not have) is refused with a message saying to update, instead of stopping the app; such designs stay in My designs, out of sight, until you update.
+- **Clearer keyboard focus.** Switches and colour swatches show a clear outline when you move to them with the keyboard.
 - **Quicker.** The first design shows as a quick draft while the full build runs, and Panels loads the first time you open it rather than at start-up. Sliders stay smooth while you drag: a new build no longer sets up the graphics again, and the old piece is cleared only once the new one is drawn. When nothing moves, the views stop drawing altogether, instead of 60 frames a second, and they rest while the window is hidden. Pattern swatches are drawn as they come into sight.
 - **Desktop app:**
   - The window opens where and how big you left it (if that screen is still there).
   - Only one copy runs: opening a .weft file or a weft:// link while Weft is open brings it to the open window.
   - File → **Open Recent** lists the design files you opened lately.
-  - The title says **Edited** when the design has changes you have not saved, and closing the window or restarting for an update asks whether to save them first.
+  - The title says **Edited** when the design has changes you have not saved to a design file, and closing the window or restarting for an update asks whether to save it first. If you do not, your changes still stay in Weft Studio for next time.
   - Updates download quietly in the background. Once one is in, Weft says so and offers **Restart to update**; otherwise it installs when you close the app.
   - weft://open links open a share code straight in the app.
+  - Open in Slicer only ever sends a .3mf file.
   - **Search Everything** is in the View menu on Ctrl+K, and **Keyboard Shortcuts** in Help. **Size reference** moves to **Ctrl+Shift+R**.
 
 ## 2.13.0
