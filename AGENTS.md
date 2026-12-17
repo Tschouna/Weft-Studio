@@ -114,3 +114,7 @@ The browser build (`npm run web`) was published as a web page by hand; it is not
 - **New outside hosts need the CSP.** Any new host the app talks to (like the share service or swisstopo)
   must be added to the Content-Security-Policy in `app/index.html`, `app/classic.html` AND
   `electron/main.js`, or the desktop app blocks it while the browser build works.
+- **The published web page has no `<body>` tag of its own.** `web/index.html` is a fragment: the host
+  supplies `<html>`, `<head>` and `<body>`, so attributes written on `<body>` in `app/index.html` never
+  reach the published page. Set them from `app.js` (as with `data-view`), and check the published page
+  too, not only `standalone.html`: 3.0.0 went out with a blank 3D view there because of this.

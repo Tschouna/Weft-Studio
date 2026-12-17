@@ -275,6 +275,9 @@ let toastTimer = 0;
 const desktop = window.weftDesktop || null;
 // Which design this page is: 'v2' (Weft 2.0) or 'classic' (the 1.x layout, kept so it can be switched back).
 const UI = document.querySelector('meta[name="weft-ui"]')?.content || 'classic';
+// The published web page is a fragment whose <body> comes from the host, without the layout's
+// data-view="studio": set it here, or the 3D view thinks it is hidden and never draws.
+if (UI === 'v2' && !document.body.dataset.view) document.body.dataset.view = 'studio';
 // A toast stays up long enough to read (longer for longer messages, at least 10 s when it offers Undo or
 // another action), and does not go while the pointer is over it or it has keyboard focus.
 let toastHeld = false, toastLeft = 0;
